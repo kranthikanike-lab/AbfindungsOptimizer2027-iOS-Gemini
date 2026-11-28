@@ -43,6 +43,31 @@ private struct IdentifiableURL: Identifiable {
     let url: URL
 }
 
+private struct TabHeaderTitleView: View {
+    let title: String
+    var infoTopic: StatutoryTopic? = nil
+    @Binding var selectedInfoTopic: StatutoryTopic?
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(title)
+                .font(.title3.weight(.bold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+            if let infoTopic {
+                Button {
+                    selectedInfoTopic = infoTopic
+                } label: {
+                    Image(systemName: "info.circle")
+                        .font(.subheadline)
+                        .foregroundStyle(.blue)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(title) Informationen")
+            }
+        }
+    }
+}
 
 // MARK: - Domain Models
 
@@ -198,6 +223,7 @@ struct WaterfallStep: Identifiable {
     let start: Double
     let end: Double
     let delta: Double
+    let runningTotal: Double
     let isTotal: Bool
 }
 
@@ -319,7 +345,7 @@ struct SimulationResult {
 // MARK: - 2027 Statutory German Tax, § 32b Progressionsvorbehalt, Solver & Runway Engine
 
 final class TaxEngineHost: ObservableObject {
-    private static let storageKey = "abfindungspilot_input_v27_2_1"
+    private static let storageKey = "abfindungspilot_input_v27_2_3"
 
     @Published var input: SimulationInput {
         didSet {
@@ -999,11 +1025,11 @@ final class TaxEngineHost: ObservableObject {
         var steps: [WaterfallStep] = []
         for (label, delta) in rawItems {
             let next = cursor + delta
-            steps.append(WaterfallStep(label: label, start: min(cursor, next), end: max(cursor, next), delta: delta, isTotal: false))
+            steps.append(WaterfallStep(label: label, start: min(cursor, next), end: max(cursor, next), delta: delta, runningTotal: next, isTotal: false))
             cursor = next
         }
         r.sprinterNetGain = cursor
-        steps.append(WaterfallStep(label: "= Sprinter-Bilanz", start: min(0, cursor), end: max(0, cursor), delta: cursor, isTotal: true))
+        steps.append(WaterfallStep(label: "= Sprinter-Bilanz", start: min(0, cursor), end: max(0, cursor), delta: cursor, runningTotal: cursor, isTotal: true))
         r.waterfallSteps = steps
     }
 
@@ -1503,7 +1529,7 @@ struct MainTabContainerView: View {
         triggerLightHaptic()
         let pageRect = CGRect(x: 0, y: 0, width: 595, height: 842)
         let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("AbfindungsPilot_2027_v27_2_1_Report.pdf")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("AbfindungsPilot_2027_v27_2_2_Report.pdf")
         let inp = engine.input
         let res = engine.result
 
@@ -1525,7 +1551,7 @@ struct MainTabContainerView: View {
         ]
 
         func drawHeader(pageTitle: String, pageNum: Int) {
-            "AbfindungsPilot 2027 (v27.2.1) – \(pageTitle)".draw(at: CGPoint(x: 36, y: 32), withAttributes: titleAttrs)
+            "AbfindungsPilot 2027 (v27.2.2) – \(pageTitle)".draw(at: CGPoint(x: 36, y: 32), withAttributes: titleAttrs)
             "Seite \(pageNum)".draw(at: CGPoint(x: 520, y: 36), withAttributes: footAttrs)
         }
 
@@ -1715,7 +1741,7 @@ struct SettingsAndPDFSheetView: View {
                     .padding(.vertical, 2)
                 }
 
-                Section("A4 PDF-Report (Mehrseitig · v27.2.1)") {
+                Section("A4 PDF-Report (Mehrseitig · v27.2.2)") {
                     Text("Seiten 1–3 (Eingaben, Steuer, Ergebnis) sind immer enthalten:")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -2158,7 +2184,7 @@ struct InputsTabView: View {
                                 .foregroundStyle(.orange)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Regeln zu Ruhenszeit, Sperrzeit und Abfindungs-Anteil")
+                        .accessibilityLabel("Infos zu Sprinter-Option, Faktor, Ruhenszeit und Sperrzeit")
                     }
                 }
                 .tint(.orange)
@@ -2431,7 +2457,7 @@ struct TaxOptimizationTabView: View {
     }
 }
 
-// MARK: - Tab 3: Ergebnis (KPIs, Side-by-Side Donuts, Waterfall & 3 Tables)
+// MARK: - Tab 3: Ergebnis (KPIs, Interactive Charts, Collapsible Waterfall & 3 Tables)
 
 struct ResultsTabView: View {
     @EnvironmentObject var engine: TaxEngineHost
@@ -2476,60 +2502,20 @@ struct ResultsTabView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
 
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("Abfindung: Brutto → Netto 2027/2028")
-                            .font(.subheadline.weight(.semibold))
-                        InfoIconButton(topic: .liquidityTimeline, selectedTopic: $selectedInfoTopic)
-                    }
-                    Chart {
-                        BarMark(x: .value("Stufe", "Brutto"), y: .value("€", engine.result.effectiveAbfindung))
-                            .foregroundStyle(.gray.opacity(0.6))
-                        BarMark(x: .value("Stufe", "Sofort 27"), y: .value("€", engine.result.sofortNetto2027))
-                            .foregroundStyle(.orange)
-                        BarMark(x: .value("Stufe", "FA Okt. 28"), y: .value("€", max(0, engine.result.finanzamtRefundOct2028)))
-                            .foregroundStyle(.green)
-                        BarMark(x: .value("Stufe", "Optimal"), y: .value("€", engine.result.optimalNettoTotal))
-                            .foregroundStyle(.blue)
-                    }
-                    .frame(height: 175)
-                }
-                .padding(10)
-                .background(Color(.secondarySystemGroupedBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                GrossToNetBarChartCard(
+                    brutto: engine.result.effectiveAbfindung,
+                    sofort27: engine.result.sofortNetto2027,
+                    faOkt28: max(0, engine.result.finanzamtRefundOct2028),
+                    optimal: engine.result.optimalNettoTotal,
+                    selectedInfoTopic: $selectedInfoTopic
+                )
 
                 if engine.input.turboEnabled {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("Sprinter Netto-Brücke (Wasserfall)")
-                                .font(.subheadline.weight(.semibold))
-                            Spacer()
-                            Text(eur(engine.result.sprinterNetGain, showPlus: true))
-                                .font(.subheadline.bold())
-                                .monospacedDigit()
-                                .foregroundStyle(engine.result.sprinterNetGain >= 0 ? .green : .red)
-                        }
-                        Chart(engine.result.waterfallSteps) { step in
-                            BarMark(
-                                xStart: .value("Start", step.start),
-                                xEnd: .value("Ende", step.end),
-                                y: .value("Position", step.label)
-                            )
-                            .foregroundStyle(
-                                step.isTotal
-                                    ? (step.delta >= 0 ? Color.blue : Color.red)
-                                    : (step.delta >= 0 ? Color.green : Color.orange)
-                            )
-                            .cornerRadius(4)
-                        }
-                        .chartXAxis {
-                            AxisMarks(values: .automatic(desiredCount: 4))
-                        }
-                        .frame(height: 225)
-                    }
-                    .padding(10)
-                    .background(Color(.secondarySystemGroupedBackground))
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    CollapsibleSprinterWaterfallCard(
+                        steps: engine.result.waterfallSteps,
+                        netGain: engine.result.sprinterNetGain,
+                        selectedInfoTopic: $selectedInfoTopic
+                    )
                 }
 
                 tableCard(
@@ -2711,6 +2697,206 @@ struct ResultsTabView: View {
     }
 }
 
+// MARK: - Interactive Gross-to-Net Bar Chart (Ergebnis)
+
+private struct GrossToNetBarItem: Identifiable {
+    let id = UUID()
+    let label: String
+    let value: Double
+    let color: Color
+}
+
+struct GrossToNetBarChartCard: View {
+    let brutto: Double
+    let sofort27: Double
+    let faOkt28: Double
+    let optimal: Double
+    @Binding var selectedInfoTopic: StatutoryTopic?
+
+    @State private var selectedStage: String?
+
+    private var items: [GrossToNetBarItem] {
+        [
+            GrossToNetBarItem(label: "Brutto", value: brutto, color: .gray.opacity(0.75)),
+            GrossToNetBarItem(label: "Sofort 27", value: sofort27, color: .orange),
+            GrossToNetBarItem(label: "FA Okt. 28", value: faOkt28, color: .green),
+            GrossToNetBarItem(label: "Optimal", value: optimal, color: .blue)
+        ]
+    }
+
+    private var activeItem: GrossToNetBarItem? {
+        guard let selectedStage else { return nil }
+        return items.first { $0.label == selectedStage }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 5) {
+                Text("Abfindung: Brutto → Netto 2027/2028")
+                    .font(.subheadline.weight(.semibold))
+                InfoIconButton(topic: .liquidityTimeline, selectedTopic: $selectedInfoTopic)
+                Spacer()
+            }
+
+            if let item = activeItem {
+                HStack(spacing: 8) {
+                    Circle().fill(item.color).frame(width: 7, height: 7)
+                    Text(item.label)
+                        .font(.caption2.bold())
+                    Spacer()
+                    Text(eur(item.value))
+                        .font(.caption2.bold())
+                        .monospacedDigit()
+                        .foregroundStyle(item.color == .gray.opacity(0.75) ? .primary : item.color)
+                    if brutto > 0 {
+                        Text("(\(pct((item.value / brutto) * 100)))")
+                            .font(.caption2.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.secondary.opacity(0.12))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            } else {
+                Text("Tippen & ziehen für genaue Werte")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            Chart(items) { item in
+                BarMark(
+                    x: .value("Stufe", item.label),
+                    y: .value("€", item.value)
+                )
+                .foregroundStyle(item.color)
+                .opacity(selectedStage == nil || selectedStage == item.label ? 1.0 : 0.40)
+                .cornerRadius(4)
+            }
+            .chartXSelection(value: $selectedStage)
+            .frame(height: 175)
+        }
+        .padding(10)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+// MARK: - Collapsible & Interactive Sprinter Waterfall Card (Ergebnis)
+
+struct CollapsibleSprinterWaterfallCard: View {
+    let steps: [WaterfallStep]
+    let netGain: Double
+    @Binding var selectedInfoTopic: StatutoryTopic?
+
+    @State private var isExpanded: Bool = false
+    @State private var selectedStepLabel: String?
+
+    private var activeStep: WaterfallStep? {
+        guard let selectedStepLabel else { return nil }
+        return steps.first { $0.label == selectedStepLabel }
+    }
+
+    private func barColor(for step: WaterfallStep) -> Color {
+        if step.isTotal {
+            return step.delta >= 0 ? .blue : .red
+        }
+        return step.delta >= 0 ? .green : .orange
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(isExpanded ? "Sprinter Netto-Brücke (Wasserfall)" : "Sprinter Netto-Vorteil")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                }
+                .buttonStyle(.plain)
+
+                InfoIconButton(topic: .sprinterWaterfall, selectedTopic: $selectedInfoTopic)
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        isExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Spacer(minLength: 4)
+                        Text(eur(netGain, showPlus: true))
+                            .font(.subheadline.bold())
+                            .monospacedDigit()
+                            .foregroundStyle(netGain >= 0 ? .green : .red)
+                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .buttonStyle(.plain)
+            }
+
+            if isExpanded {
+                Divider()
+
+                if let step = activeStep {
+                    HStack(spacing: 6) {
+                        Text(step.label)
+                            .font(.caption2.bold())
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        Text(eur(step.delta, showPlus: true))
+                            .font(.caption2.bold())
+                            .monospacedDigit()
+                            .foregroundStyle(barColor(for: step))
+                        if !step.isTotal {
+                            Text("· Saldo \(eur(step.runningTotal, showPlus: true))")
+                                .font(.caption2.weight(.semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.secondary.opacity(0.12))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                } else {
+                    Text("Tippen & ziehen für Schritt-Werte")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+
+                Chart(steps) { step in
+                    BarMark(
+                        xStart: .value("Start", step.start),
+                        xEnd: .value("Ende", step.end),
+                        y: .value("Position", step.label)
+                    )
+                    .foregroundStyle(barColor(for: step))
+                    .opacity(selectedStepLabel == nil || selectedStepLabel == step.label ? 1.0 : 0.40)
+                    .cornerRadius(4)
+                }
+                .chartXAxis {
+                    AxisMarks(values: .automatic(desiredCount: 4))
+                }
+                .chartYSelection(value: $selectedStepLabel)
+                .frame(height: 225)
+            }
+        }
+        .padding(10)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
+
 // MARK: - Side-by-Side Interactive Donut Charts (Ergebnis · Matching Semantic Colors)
 
 private struct DonutSliceItem: Identifiable {
@@ -2871,16 +3057,6 @@ struct ReichweiteTabView: View {
         return ("Gleichstand", .secondary)
     }
 
-    private var realRateExplanation: String {
-        if engine.input.realReturnPct > 0.05 {
-            return "Realrendite nach Inflation: Guthaben wächst real über der Inflation (+) → verlängert die Reichweite."
-        } else if engine.input.realReturnPct < -0.05 {
-            return "Realverlust durch Inflation: Kaufkraftverlust übersteigt den Zins (−) → verkürzt die Reichweite."
-        } else {
-            return "Real-Zins / Inflation p.a. (Rendite minus Inflation): (+) verlängert Reichweite, (−) verkürzt sie."
-        }
-    }
-
     var body: some View {
         ScrollView {
             VStack(spacing: 10) {
@@ -2918,22 +3094,38 @@ struct ReichweiteTabView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 6) {
                             Text("GKV nach ALG 1")
                                 .font(.subheadline.weight(.medium))
                                 .lineLimit(1)
+                                .layoutPriority(1)
                             InfoIconButton(topic: .postAlg1Gkv, selectedTopic: $selectedInfoTopic)
-                            Spacer(minLength: 8)
-                            Picker("", selection: $engine.input.postAlg1GkvMode) {
+                            Spacer(minLength: 4)
+                            Menu {
                                 ForEach(PostAlg1GkvMode.allCases) { m in
-                                    Text(m.displayName).tag(m)
+                                    Button {
+                                        engine.input.postAlg1GkvMode = m
+                                    } label: {
+                                        if engine.input.postAlg1GkvMode == m {
+                                            Label(m.displayName, systemImage: "checkmark")
+                                        } else {
+                                            Text(m.displayName)
+                                        }
+                                    }
                                 }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(engine.input.postAlg1GkvMode.displayName)
+                                        .font(.subheadline)
+                                        .lineLimit(1)
+                                    Image(systemName: "chevron.up.chevron.down")
+                                        .font(.caption2)
+                                }
+                                .foregroundStyle(.blue)
+                                .fixedSize(horizontal: true, vertical: false)
                             }
-                            .labelsHidden()
-                            .pickerStyle(.menu)
-                            .lineLimit(1)
                         }
-                        Text("Angesetzter Beitrag nach ALG 1: \(eur(engine.result.effectivePostGkvMonthly))/Mo")
+                        Text("Beitrag nach ALG 1: \(eur(engine.result.effectivePostGkvMonthly))/Mo")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
@@ -2952,7 +3144,7 @@ struct ReichweiteTabView: View {
 
                     CompactSliderRow(
                         title: "Real-Zins / Inflation p.a.",
-                        subtitle: realRateExplanation,
+                        topic: .realReturnInflation,
                         selectedInfoTopic: $selectedInfoTopic,
                         value: $engine.input.realReturnPct,
                         range: -3.0...6.0,
