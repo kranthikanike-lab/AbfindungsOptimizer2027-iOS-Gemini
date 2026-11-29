@@ -10,6 +10,7 @@ enum StatutoryTopic: String, Identifiable {
     case sprinterLegal
     case alg1Rules
     case sprinterWaterfall
+    case vorsorgeKapital
     case reichweiteOverview
     case reichweiteLogic
     case jobSwitchOverview
@@ -120,6 +121,19 @@ private func infoContent(for topic: StatutoryTopic) -> StatutoryInfoContent {
                  "Das gesamte finanzielle Netto-Ergebnis (Plus oder Minus) des sofortigen Sprinter-Austritts im Vergleich zum regulären Absitzen der Kündigungsfrist.")
             ]
         )
+    case .vorsorgeKapital:
+        return StatutoryInfoContent(
+            title: "Vorsorge-Kapital (Zukunft)",
+            subtitle: "Gebundenes Brutto-Altersvorsorgekapital · Getrennt vom Bar-Netto",
+            sections: [
+                ("1. Warum getrennt vom Bar-Netto?",
+                 "Einzahlungen in bAV (§ 3 Nr. 63), Rürup (§ 10) und DRV V0210 fließen nicht als frei verfügbares Bargeld auf Ihr Konto, sondern sind bis zum Rentenalter gebunden. Deshalb zeigt Bar-Netto ausschließlich echtes Bargeld (Sofort 2027 + FA Okt. 2028)."),
+                ("2. Besteuerung & GKV im Alter",
+                 "Alle drei Töpfe unterliegen im Rentenalter der nachgelagerten Besteuerung (i. d. R. zu einem niedrigeren persönlichen Steuersatz). Bei bAV fallen oberhalb des Freibetrags volle GKV/PV-Beiträge an; bei DRV zahlt die Rentenversicherung die Hälfte der KVdR; Rürup ist für KVdR-Pflichtversicherte beitragsfrei."),
+                ("3. Warum steht PV-IAB (§ 7g) nicht hier?",
+                 "Der Investitionsabzugsbetrag erfordert 2027 keinen Cash-Abfluss (0 €) und bildet eine gewerbliche Rücklage für eine spätere Investition innerhalb von 3 Jahren — keinen Altersvorsorge-Topf.")
+            ]
+        )
     case .reichweiteOverview:
         return StatutoryInfoContent(
             title: "Reichweite (Überleben ohne Job)",
@@ -201,11 +215,13 @@ private func infoContent(for topic: StatutoryTopic) -> StatutoryInfoContent {
             title: "DRV-Ausgleichszahlung (V0210)",
             subtitle: "§ 187a SGB VI & § 3 Nr. 28 EStG · AG-Direktzahlung",
             sections: [
-                ("1. Ziel: Rentenabschläge ausgleichen",
-                 "Bei vorzeitigem Renteneintritt (z. B. mit 63 statt 67) kürzt die Deutsche Rentenversicherung die Rente dauerhaft um 0,3 % pro Monat (bis 14,4 %). Mit einer Ausgleichszahlung kaufen Sie diese Rentenpunkte vorab zurück."),
-                ("2. Steuer-Regel (50/50-Split)",
+                ("1. Ziel-Rentenalter (63–67) & Abschläge",
+                 "Pro Monat vor der Regelaltersgrenze (67) kürzt die DRV die Rente dauerhaft um 0,3 %:\n• Alter 63 (48 Mon. früher): 14,4 % Abschlag (höchster Ausgleich)\n• Alter 64 (36 Mon.): 10,8 % · Alter 65 (24 Mon.): 7,2 % · Alter 66 (12 Mon.): 3,6 %\n• Alter 67 (Regelaltersgrenze): 0,0 % Abschlag → 0 € V0210-Ausgleich möglich.\nVoraussetzung für den Rentenstart mit 63 sind mind. 35 Versicherungsjahre."),
+                ("2. Regelaltersgrenze 67 & Rentenreform-Hinweis",
+                 "Nach aktuellem Gesetz (§ 235 SGB VI) gilt die Regelaltersgrenze von 67 Jahren einheitlich für alle ab Geburtsjahrgang 1964. Im Rahmen der laufenden Rentenreform-Debatte 2027 wird eine schrittweise Anhebung ab Jahrgang 1968 diskutiert (noch kein Gesetz). Verbindlich ist ausschließlich die schriftliche Auskunft der DRV auf Ihren V0210-Antrag."),
+                ("3. Steuer-Regel (50/50-Split)",
                  "Zahlt der Arbeitgeber den Betrag direkt aus der Abfindung an die DRV:\n• 50 % sind komplett steuerfrei (§ 3 Nr. 28 EStG) — und kürzen Ihren separaten Rürup-Höchstbetrag nicht.\n• 50 % bleiben Teil der Abfindung und profitieren von der Fünftelregelung (§ 34 EStG).\n• 100 % werden vor Auszahlung direkt vom Sofort-Netto abgezogen."),
-                ("3. Voraussetzungen & Ablauf (auch unter 50 Jahren)",
+                ("4. Voraussetzungen & Ablauf (auch unter 50 Jahren)",
                  "• Kontenklärung (Formular V0100): Zuerst muss Ihr DRV-Versicherungskonto vollständig geklärt sein.\n• Antrag (Formular V0210): Antrag auf Auskunft über die mögliche Ausgleichszahlung (auch online per eID/AusweisApp). Regulär ab 50 Jahren — unter 50 Jahren nur mit Ausnahme und konkretem Abfindungsangebot / Aufhebungsvertragsentwurf.\n• Direkte Überweisung durch Arbeitgeber: Der Betrag darf nicht erst an Sie ausgezahlt werden, sondern muss direkt vom Arbeitgeber an die DRV überwiesen werden.")
             ]
         )
