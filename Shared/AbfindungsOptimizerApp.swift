@@ -2351,7 +2351,7 @@ struct InputsTabView: View {
                                  ? "Saves \(eur(engine.result.churchTaxRemissionSaved, showPlus: true)) (requires diocese application)"
                                  : "50% equitable remission on severance upon application")
                                 .font(.caption)
-                                .foregroundStyle(engine.input.churchTaxPartialRemission ? .green : .secondary)
+                                .foregroundStyle(engine.input.churchTaxPartialRemission ? Color.green : Color.secondary)
                         }
                     }
                     .tint(.green)
@@ -2869,7 +2869,7 @@ struct DrvDeficitCalculatorSheet: View {
                             Text("Penalty: \(pct(penaltyPct))")
                                 .font(.caption.bold())
                                 .monospacedDigit()
-                                .foregroundStyle(monthsEarly > 0 ? .orange : .secondary)
+                                .foregroundStyle(monthsEarly > 0 ? Color.orange : Color.secondary)
                         }
                         Picker("Target Retirement Age", selection: $targetRetirementAge) {
                             ForEach(63...67, id: \.self) { age in
