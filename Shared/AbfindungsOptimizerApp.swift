@@ -16,7 +16,7 @@ struct AbfindungsOptimizerApp: App {
     }
 }
 
-// MARK: - Formatting, Haptics & Helpers
+// MARK: - Formatting, Haptics & Adaptive Abfindung Curve
 
 private func eur(_ value: Double, showPlus: Bool = false) -> String {
     let nf = NumberFormatter()
@@ -46,35 +46,39 @@ private func triggerLightHaptic() {
     gen.impactOccurred()
 }
 
+private enum AdaptiveAbfindungCurve {
+    // 0...50 -> 10k...200k (5k steps)
+    // 50...80 -> 200k...500k (10k steps)
+    // 80...100 -> 500k...1M (25k steps)
+    static func position(for amount: Double) -> Double {
+        let clamped = min(1_000_000, max(10_000, amount))
+        if clamped <= 200_000 {
+            return ((clamped - 10_000) / 190_000.0) * 50.0
+        } else if clamped <= 500_000 {
+            return 50.0 + ((clamped - 200_000) / 300_000.0) * 30.0
+        } else {
+            return 80.0 + ((clamped - 500_000) / 500_000.0) * 20.0
+        }
+    }
+
+    static func amount(for position: Double) -> Double {
+        let p = min(100.0, max(0.0, position))
+        if p <= 50.0 {
+            let raw = 10_000 + (p / 50.0) * 190_000.0
+            return min(200_000, max(10_000, (raw / 5_000.0).rounded() * 5_000.0))
+        } else if p <= 80.0 {
+            let raw = 200_000 + ((p - 50.0) / 30.0) * 300_000.0
+            return min(500_000, max(200_000, (raw / 10_000.0).rounded() * 10_000.0))
+        } else {
+            let raw = 500_000 + ((p - 80.0) / 20.0) * 500_000.0
+            return min(1_000_000, max(500_000, (raw / 25_000.0).rounded() * 25_000.0))
+        }
+    }
+}
+
 private struct IdentifiableURL: Identifiable {
     let id = UUID()
     let url: URL
-}
-
-private struct TabHeaderTitleView: View {
-    let title: String
-    var infoTopic: StatutoryTopic? = nil
-    @Binding var selectedInfoTopic: StatutoryTopic?
-
-    var body: some View {
-        HStack(spacing: 5) {
-            Text(title)
-                .font(.title3.weight(.bold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-            if let infoTopic {
-                Button {
-                    selectedInfoTopic = infoTopic
-                } label: {
-                    Image(systemName: "info.circle")
-                        .font(.subheadline)
-                        .foregroundStyle(.blue)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(title) Informationen")
-            }
-        }
-    }
 }
 
 // MARK: - Domain Models
@@ -343,6 +347,8 @@ struct SimulationResult {
     var iabSavings: Double = 0
     var iabSavingsPct: Double = 0
 
+    var totalLeverSavings: Double { bavSavings + ruerupSavings + drvSavings + iabSavings }
+
     var ruerupMaxCap: Double = 32_308
     var ruerupCapRemaining: Double = 32_308
     var ruerupSweetSpot: Double = 0
@@ -365,6 +371,8 @@ struct SimulationResult {
     var sprinterAlg1EndDate: String = "–"
     var standardBridgeSafe: Bool = true
     var sprinterBridgeSafe: Bool = true
+    var standardRealReturnImpactEur: Double = 0
+    var sprinterRealReturnImpactEur: Double = 0
     var runwayPhaseBars: [RunwayPhaseBar] = []
     var runwayCurve: [DualSeriesPoint] = []
     var faRefundMonthIndex: Double = 21
@@ -384,7 +392,7 @@ struct SimulationResult {
 // MARK: - 2027 Statutory German Tax, § 32b Progressionsvorbehalt, Solver & Runway Engine
 
 final class TaxEngineHost: ObservableObject {
-    private static let storageKey = "abfindungspilot_input_v27_2_3"
+    private static let storageKey = "abfindungspilot_input_v27_2_5"
 
     @Published var input: SimulationInput {
         didSet {
@@ -427,53 +435,9 @@ final class TaxEngineHost: ObservableObject {
         }
     }
 
-    // MARK: Presets & Quick Actions
-
-    func applyPreset(_ preset: String) {
+    func resetAllInputs() {
         triggerLightHaptic()
-        if preset == "reset" {
-            input = SimulationInput()
-            return
-        }
-        var next = input
-        switch preset {
-        case "standard":
-            next.turboEnabled = false
-            next.newJobStartMonth2027 = 0
-            next.neuesGehalt2027 = 0
-            next.taxOptimizationEnabled = false
-            next.solverMode = .manual
-            next.bavAmount = 0
-            next.drvV0210Amount = 0
-            next.ruerupAmount = 0
-            next.pvIabPurchase = 0
-        case "sprinter":
-            next.turboEnabled = true
-            next.turboFaktor = 1.5
-            next.newJobStartMonth2027 = 0
-            next.neuesGehalt2027 = 0
-            next.taxOptimizationEnabled = true
-            next.solverMode = .manual
-            next.bavAmount = 0
-            next.drvV0210Amount = 0
-            next.pvIabPurchase = 0
-            let cap = computeRuerupCap(for: next)
-            next.ruerupAmount = min(cap, 20_000)
-        case "privatier":
-            next.turboEnabled = true
-            next.turboFaktor = 1.5
-            next.newJobStartMonth2027 = 0
-            next.neuesGehalt2027 = 0
-            next.monthlyExpenses = 3_200
-            next.taxOptimizationEnabled = true
-            next.solverMode = .liquidity
-            next.bavAmount = 0
-            next.drvV0210Amount = 0
-            next.pvIabPurchase = 0
-        default:
-            break
-        }
-        input = next
+        input = SimulationInput()
     }
 
     func setTaxOptimizationEnabled(_ enabled: Bool) {
@@ -1181,7 +1145,7 @@ final class TaxEngineHost: ObservableObject {
         let faOffset = 21 - startOffset
         r.faRefundMonthIndex = Double(max(1, faOffset))
 
-        func simulateRunway(isSprinter: Bool) -> (months: Double, alg1End: Int, bridgeSafe: Bool, series: [Double], bars: [RunwayPhaseBar]) {
+        func simulateRunway(isSprinter: Bool) -> (months: Double, alg1End: Int, bridgeSafe: Bool, realReturnImpact: Double, series: [Double], bars: [RunwayPhaseBar]) {
             let label = isSprinter ? "Sprinter" : "Standard"
             let abfGross = input.bruttoAbfindung + (isSprinter ? Double(input.fristMonate) * input.altesMonatsgehalt * input.turboFaktor : 0)
             let tl = compute2027Timeline(for: input, sprinter: isSprinter)
@@ -1232,6 +1196,7 @@ final class TaxEngineHost: ObservableObject {
             var series: [Double] = [cash]
             var bridgeSafe = true
             var depletedMonth: Double = 72
+            var realReturnCumulative: Double = 0
 
             for m in 1...72 {
                 if m == max(1, faOffset) { cash += faSettlement }
@@ -1255,7 +1220,11 @@ final class TaxEngineHost: ObservableObject {
                     }
                 }
 
-                if cash > 0 { cash *= (1.0 + monthlyRate) }
+                if cash > 0 {
+                    let delta = cash * monthlyRate
+                    realReturnCumulative += delta
+                    cash += delta
+                }
                 if m < max(1, faOffset) && cash < 0 { bridgeSafe = false }
                 if cash <= 0 && depletedMonth == 72 { depletedMonth = Double(m) }
                 series.append(max(0, cash))
@@ -1299,7 +1268,7 @@ final class TaxEngineHost: ObservableObject {
 
             let initialSpan = isSprinter ? sprinterBridgeMonths : noticePhase
             let alg1End = startOffset + initialSpan + alg1Dur
-            return (depletedMonth, alg1End, bridgeSafe, series, bars)
+            return (depletedMonth, alg1End, bridgeSafe, realReturnCumulative, series, bars)
         }
 
         let std = simulateRunway(isSprinter: false)
@@ -1313,6 +1282,8 @@ final class TaxEngineHost: ObservableObject {
         r.sprinterAlg1EndDate = formatMonthOffset(spr.alg1End)
         r.standardBridgeSafe = std.bridgeSafe
         r.sprinterBridgeSafe = spr.bridgeSafe
+        r.standardRealReturnImpactEur = std.realReturnImpact
+        r.sprinterRealReturnImpactEur = spr.realReturnImpact
         r.runwayPhaseBars = std.bars + spr.bars
 
         let maxPlot = min(72, max(24, Int(max(std.months, spr.months)) + 4))
@@ -1417,7 +1388,7 @@ final class TaxEngineHost: ObservableObject {
     }
 }
 
-// MARK: - Root Adaptive Navigation Container (iPhone 5-Tab + iPad Live Split-Screen)
+// MARK: - Root Adaptive Navigation Container (iPhone Large-Title 5-Tab + iPad Live Split-Screen)
 
 struct MainTabContainerView: View {
     @EnvironmentObject var engine: TaxEngineHost
@@ -1469,11 +1440,15 @@ struct MainTabContainerView: View {
                         selectedInfoTopic = .recht2027
                     }
                 },
+                onResetAll: {
+                    engine.resetAllInputs()
+                    showSettingsSheet = false
+                },
                 onExportPDF: { opts in
                     pdfOptions = opts
                     showSettingsSheet = false
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                        generateMultiPagePDFReport(options: opts)
+                        exportVisualPDF(options: opts)
                     }
                 }
             )
@@ -1515,7 +1490,7 @@ struct MainTabContainerView: View {
                     }
                 }
             }
-            .navigationSplitViewColumnWidth(min: 350, ideal: 395, max: 440)
+            .navigationSplitViewColumnWidth(min: 390, ideal: 425, max: 465)
         } detail: {
             Group {
                 switch iPadDetailPane {
@@ -1572,38 +1547,24 @@ struct MainTabContainerView: View {
         .navigationSplitViewStyle(.balanced)
     }
 
-    // MARK: iPhone 5-Tab Layout
+    // MARK: iPhone 5-Tab Layout (Option 2: Native Large Left-Aligned Titles)
 
     private var iPhoneTabView: some View {
         TabView(selection: $selectedTab) {
             NavigationStack {
                 InputsTabView(selectedInfoTopic: $selectedInfoTopic)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .principal) {
-                            TabHeaderTitleView(
-                                title: "AbfindungsPilot",
-                                selectedInfoTopic: $selectedInfoTopic
-                            )
-                        }
-                        sharedToolbar
-                    }
+                    .navigationTitle("AbfindungsPilot")
+                    .navigationBarTitleDisplayMode(.large)
+                    .toolbar { sharedToolbar(infoTopic: nil) }
             }
             .tabItem { Label("Eingaben", systemImage: "slider.horizontal.3") }
             .tag(0)
 
             NavigationStack {
                 TaxOptimizationTabView(selectedInfoTopic: $selectedInfoTopic)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .principal) {
-                            TabHeaderTitleView(
-                                title: "Steuer-Hebel",
-                                selectedInfoTopic: $selectedInfoTopic
-                            )
-                        }
-                        sharedToolbar
-                    }
+                    .navigationTitle("Steuer-Hebel")
+                    .navigationBarTitleDisplayMode(.large)
+                    .toolbar { sharedToolbar(infoTopic: nil) }
             }
             .tabItem { Label("Steuer", systemImage: "wand.and.stars") }
             .tag(1)
@@ -1613,50 +1574,27 @@ struct MainTabContainerView: View {
                     selectedInfoTopic: $selectedInfoTopic,
                     onOpenPDFOptions: { showSettingsSheet = true }
                 )
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .principal) {
-                        TabHeaderTitleView(
-                            title: "Ergebnis 2027",
-                            selectedInfoTopic: $selectedInfoTopic
-                        )
-                    }
-                    sharedToolbar
-                }
+                .navigationTitle("Ergebnis 2027")
+                .navigationBarTitleDisplayMode(.large)
+                .toolbar { sharedToolbar(infoTopic: nil) }
             }
             .tabItem { Label("Ergebnis", systemImage: "chart.pie.fill") }
             .tag(2)
 
             NavigationStack {
                 ReichweiteTabView(selectedInfoTopic: $selectedInfoTopic)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .principal) {
-                            TabHeaderTitleView(
-                                title: "Reichweite",
-                                infoTopic: .reichweiteOverview,
-                                selectedInfoTopic: $selectedInfoTopic
-                            )
-                        }
-                        sharedToolbar
-                    }
+                    .navigationTitle("Reichweite")
+                    .navigationBarTitleDisplayMode(.large)
+                    .toolbar { sharedToolbar(infoTopic: .reichweiteOverview) }
             }
             .tabItem { Label("Reichweite", systemImage: "hourglass") }
             .tag(3)
 
             NavigationStack {
                 JobSwitchTabView(selectedInfoTopic: $selectedInfoTopic)
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .principal) {
-                            TabHeaderTitleView(
-                                title: "Job-Switch",
-                                infoTopic: .jobSwitchOverview,
-                                selectedInfoTopic: $selectedInfoTopic
-                            )
-                        }
-                        sharedToolbar
-                    }
+                    .navigationTitle("Job-Switch")
+                    .navigationBarTitleDisplayMode(.large)
+                    .toolbar { sharedToolbar(infoTopic: .jobSwitchOverview) }
             }
             .tabItem { Label("Switch", systemImage: "arrow.left.arrow.right") }
             .tag(4)
@@ -1664,7 +1602,7 @@ struct MainTabContainerView: View {
     }
 
     @ToolbarContentBuilder
-    private var sharedToolbar: some ToolbarContent {
+    private func sharedToolbar(infoTopic: StatutoryTopic?) -> some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
             Button {
                 selectedInfoTopic = .recht2027
@@ -1674,6 +1612,15 @@ struct MainTabContainerView: View {
             }
         }
         ToolbarItemGroup(placement: .topBarTrailing) {
+            if let infoTopic {
+                Button {
+                    selectedInfoTopic = infoTopic
+                } label: {
+                    Image(systemName: "info.circle")
+                        .foregroundStyle(.blue)
+                }
+                .accessibilityLabel("Tab-Übersicht anzeigen")
+            }
             Button {
                 themeMode = (themeMode == "dark") ? "light" : "dark"
             } label: {
@@ -1688,198 +1635,46 @@ struct MainTabContainerView: View {
         }
     }
 
-    private func generateMultiPagePDFReport(options: PDFExportOptions) {
+    @MainActor
+    private func exportVisualPDF(options: PDFExportOptions) {
         triggerLightHaptic()
-        let pageRect = CGRect(x: 0, y: 0, width: 595, height: 842)
-        let renderer = UIGraphicsPDFRenderer(bounds: pageRect)
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("AbfindungsPilot_2027_v27_2_4_Report.pdf")
-        let inp = engine.input
-        let res = engine.result
-
-        let titleAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.boldSystemFont(ofSize: 17),
-            .foregroundColor: UIColor.label
-        ]
-        let sectionAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.boldSystemFont(ofSize: 12),
-            .foregroundColor: UIColor.systemBlue
-        ]
-        let bodyAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.systemFont(ofSize: 10.5),
-            .foregroundColor: UIColor.darkGray
-        ]
-        let footAttrs: [NSAttributedString.Key: Any] = [
-            .font: UIFont.italicSystemFont(ofSize: 8.5),
-            .foregroundColor: UIColor.gray
-        ]
-
-        func drawHeader(pageTitle: String, pageNum: Int) {
-            "AbfindungsPilot 2027 (v27.2.4) – \(pageTitle)".draw(at: CGPoint(x: 36, y: 32), withAttributes: titleAttrs)
-            "Seite \(pageNum)".draw(at: CGPoint(x: 520, y: 36), withAttributes: footAttrs)
-        }
-
-        func drawFooter() {
-            let disclaimer = "Hinweis (§ 2 StBerG): Unverbindliche mathematische Modellrechnung auf Basis der Rechengrößen 2027 (inkl. § 32b & § 34 EStG). Keine Steuer- oder Rechtsberatung."
-            disclaimer.draw(in: CGRect(x: 36, y: 792, width: 523, height: 32), withAttributes: footAttrs)
-        }
-
-        var pageCounter = 0
-
-        do {
-            try renderer.writePDF(to: url) { ctx in
-                pageCounter += 1
-                ctx.beginPage()
-                drawHeader(pageTitle: "1. Eingaben & 2027-Zeitstrahl", pageNum: pageCounter)
-                "Basisdaten & Abfindung".draw(at: CGPoint(x: 36, y: 68), withAttributes: sectionAttrs)
-                let p1a = """
-                • Abfindung Brutto: \(eur(inp.bruttoAbfindung))  |  Sprinter: \(inp.turboEnabled ? "Aktiv (\(String(format: "%.1fx", inp.turboFaktor)))" : "Aus")
-                • Altes Monatsbrutto: \(eur(inp.altesMonatsgehalt))  |  Austritt: Monat \(inp.payoutMonth2027)/2027  |  Kündigungsfrist: \(inp.fristMonate) Mon.
-                • AG-Fiktivgehalt (LSt): \(eur(res.effectiveAgFiktiv)) (\(res.isAgFiktivAutoDefault ? "Auto-Default" : "Manuell"))
-                """
-                p1a.draw(in: CGRect(x: 36, y: 88, width: 523, height: 75), withAttributes: bodyAttrs)
-
-                "2027 Einkommen, Neu-Job & ALG-1 (§ 32b Progressionsvorbehalt)".draw(at: CGPoint(x: 36, y: 175), withAttributes: sectionAttrs)
-                let newJobInfo = inp.newJobStartMonth2027 >= 2
-                    ? "Start Monat \(inp.newJobStartMonth2027)/2027 mit \(eur(inp.newJobMonthlyGross))/Mo (\(res.newJobMonths2027) Mon. = \(eur(res.newJobGross2027)))"
-                    : "Kein Neu-Job-Startmonat (Zusätzl. 2027: \(eur(res.newJobGross2027)))"
-                let p1b = """
-                • Alt-AG 2027: \(res.oldJobMonths2027) Mon. = \(eur(res.oldJobGross2027))
-                • Neu-Job 2027: \(newJobInfo)
-                • ALG-1 in 2027 (§ 32b): \(res.alg1Months2027) Mon. = \(eur(res.alg1Ersatzleistung2027)) (steuerfrei, besonderer Steuersatz \(pct(res.progressionRatePct2027)))
-                • Summe 2027 Brutto: \(eur(res.totalGross2027))  |  Netto-Gehalt 2027: \(eur(res.netSalary2027))
-                """
-                p1b.draw(in: CGRect(x: 36, y: 195, width: 523, height: 105), withAttributes: bodyAttrs)
-
-                "Familie, Steuertarif & Krankenversicherung".draw(at: CGPoint(x: 36, y: 312), withAttributes: sectionAttrs)
-                let p1c = """
-                • Tarif: \(inp.isSplitting ? "Splittingtarif" : "Grundtarif")  |  Partner-Gehalt 2027: \(eur(inp.partnerGehalt2027))
-                • Kinderfreibeträge: \(String(format: "%.1f", inp.kinderZahl))  |  Kirchensteuer: \(pct(inp.churchRate * 100))
-                • GKV vor Austritt: \(inp.preExitGkv.displayName)  |  KV-Zusatzbeitrag: \(pct(inp.kvZusatzbeitragPct))
-                """
-                p1c.draw(in: CGRect(x: 36, y: 332, width: 523, height: 80), withAttributes: bodyAttrs)
-                drawFooter()
-
-                pageCounter += 1
-                ctx.beginPage()
-                drawHeader(pageTitle: "2. Steuer-Optimierung", pageNum: pageCounter)
-                "Modus & Steuer-Hebel".draw(at: CGPoint(x: 36, y: 68), withAttributes: sectionAttrs)
-                let p2a = """
-                • Optimierung aktiv: \(inp.taxOptimizationEnabled ? "Ja (Modus: \(inp.solverMode.rawValue))" : "Nein (alle Hebel 0 €)")
-                • Rürup-Maximalrahmen (§ 10 Abs. 3): \(eur(res.ruerupMaxCap))  |  Rest: \(eur(res.ruerupCapRemaining))  |  Sweet-Spot: \(eur(res.ruerupSweetSpot))
-                • IAB Sweet-Spot (zvE → 0 €): \(eur(res.iabSweetSpotPurchase)) Kaufpreis (50 % Abzug)
-                """
-                p2a.draw(in: CGRect(x: 36, y: 88, width: 523, height: 80), withAttributes: bodyAttrs)
-
-                "Einzelwirkung der 4 Hebel".draw(at: CGPoint(x: 36, y: 180), withAttributes: sectionAttrs)
-                let p2b = """
-                • 1. bAV-Umwandlung (§ 3 Nr. 63): \(eur(res.solvedBav))  →  Sofort-Ersparnis 2027: \(eur(res.bavSavings, showPlus: true)) (\(pct(res.bavSavingsPct)))
-                • 2. Rürup / Basisrente (§ 10): \(eur(res.solvedRuerup))  →  Steuer-Ersparnis: \(eur(res.ruerupSavings, showPlus: true)) (\(pct(res.ruerupSavingsPct)))
-                • 3. DRV-Ausgleich (V0210): \(eur(res.solvedDrv))  →  Steuer-Ersparnis: \(eur(res.drvSavings, showPlus: true)) (\(pct(res.drvSavingsPct)))
-                • 4. PV-Investition (50 % IAB § 7g): \(eur(res.solvedPvPurchase))  →  Steuer-Ersparnis: \(eur(res.iabSavings, showPlus: true)) (\(pct(res.iabSavingsPct))) · 0 € Cash 2027
-                """
-                p2b.draw(in: CGRect(x: 36, y: 200, width: 523, height: 110), withAttributes: bodyAttrs)
-                drawFooter()
-
-                pageCounter += 1
-                ctx.beginPage()
-                drawHeader(pageTitle: "3. Vollständiges Ergebnis 2027/2028", pageNum: pageCounter)
-                "1. Sofort-Abrechnung AG (2027)".draw(at: CGPoint(x: 36, y: 68), withAttributes: sectionAttrs)
-                let t1 = """
-                • Effektive Abfindung Brutto: \(eur(res.effectiveAbfindung))  |  Bar-Brutto vor Steuer: \(eur(res.barBruttoVorSteuer))
-                • AG Lohnsteuer-Einbehalt (\(pct(res.upfrontTaxRatePct))): \(eur(-res.upfrontPayrollTax))  →  Sofort-Netto 2027: \(eur(res.sofortNetto2027))
-                """
-                t1.draw(in: CGRect(x: 36, y: 88, width: 523, height: 60), withAttributes: bodyAttrs)
-
-                "2. Endabrechnung Finanzamt (2028, inkl. § 34 & § 32b)".draw(at: CGPoint(x: 36, y: 158), withAttributes: sectionAttrs)
-                let t2 = """
-                • Bar-Brutto vor Steuer: \(eur(res.barBruttoVorSteuer))  |  Endgültige Steuer (\(pct(res.finalTaxRatePct))): \(eur(-res.totalTaxFinal))
-                • Bar-Netto Abfindung: \(eur(res.barNettoAbfindung))  |  FA-Erstattung Okt. 2028: \(eur(res.finanzamtRefundOct2028, showPlus: true))
-                """
-                t2.draw(in: CGRect(x: 36, y: 178, width: 523, height: 60), withAttributes: bodyAttrs)
-
-                "3. Harter Liquiditäts-Zeitstrahl".draw(at: CGPoint(x: 36, y: 248), withAttributes: sectionAttrs)
-                let t3 = """
-                • Sofort-Netto \(eur(res.sofortNetto2027)) + Netto-Gehalt \(eur(res.netSalary2027)) + ALG-1 2027 \(eur(res.alg1Ersatzleistung2027)) − Rürup \(eur(res.solvedRuerup)) − GKV Ruhenszeit \(eur(res.ruhensGkvTotal))
-                • KONTO-CASH am 31.12.2027: \(eur(res.kontoCashEnd2027))  |  BAR-LIQUIDITÄT Ende 2028: \(eur(res.endLiquidity2028))
-                """
-                t3.draw(in: CGRect(x: 36, y: 268, width: 523, height: 75), withAttributes: bodyAttrs)
-
-                if res.vorsorgeTotalBrutto > 0 {
-                    "4. Vorsorge-Kapital (Zukunft · Brutto investiert)".draw(at: CGPoint(x: 36, y: 353), withAttributes: sectionAttrs)
-                    let t4 = """
-                    • bAV (§ 3 Nr. 63): \(eur(res.solvedBav))  |  Rürup (§ 10): \(eur(res.solvedRuerup))  |  DRV (V0210): \(eur(res.solvedDrv))
-                    • Summe Vorsorge-Brutto: \(eur(res.vorsorgeTotalBrutto))  |  Gesamt-Vermögen Ende 28 (Cash + Vorsorge): \(eur(res.endLiquidity2028 + res.vorsorgeTotalBrutto))
-                    """
-                    t4.draw(in: CGRect(x: 36, y: 373, width: 523, height: 65), withAttributes: bodyAttrs)
-                }
-                drawFooter()
-
-                if options.includeReichweite {
-                    pageCounter += 1
-                    ctx.beginPage()
-                    drawHeader(pageTitle: "4. Reichweite & Cash-Burn", pageNum: pageCounter)
-                    let p4 = """
-                    • Monatl. Netto-Ausgaben: \(eur(inp.monthlyExpenses))  |  Einmal-Abfluss 2027: \(eur(inp.upfrontSpend2027))  |  ALG-1 Anspruch: \(inp.alg1ClaimMonths) Mon. (\(Int(inp.alg1SatzPct)) %)
-                    • GKV nach ALG 1: \(eur(res.effectivePostGkvMonthly))/Mo  |  Real-Zins / Inflation p.a.: \(pct(inp.realReturnPct))
-                    • Standard (Frist): \(String(format: "%.0f", res.standardRunwayMonths)) Mon. (bis \(res.standardDepletionDate)) · Brücke Okt. 28: \(res.standardBridgeSafe ? "Sicher" : "Engpass")
-                    • Sprinter (Sofort): \(String(format: "%.0f", res.sprinterRunwayMonths)) Mon. (bis \(res.sprinterDepletionDate)) · Brücke Okt. 28: \(res.sprinterBridgeSafe ? "Sicher" : "Engpass")
-                    """
-                    p4.draw(in: CGRect(x: 36, y: 74, width: 523, height: 125), withAttributes: bodyAttrs)
-                    drawFooter()
-                }
-
-                if options.includeJobSwitch {
-                    pageCounter += 1
-                    ctx.beginPage()
-                    drawHeader(pageTitle: "5. Job-Switch & Break-Even", pageNum: pageCounter)
-                    let stdBe = res.breakEvenYearStandard.map { y in
-                        let yrs = String(format: "%.1f Jahre", y)
-                        return res.breakEvenDateStandard.map { "\(yrs) (\($0))" } ?? yrs
-                    } ?? "> 15 Jahre"
-                    let sprBe = res.breakEvenYearSprinter.map { y in
-                        let yrs = String(format: "%.1f Jahre", y)
-                        return res.breakEvenDateSprinter.map { "\(yrs) (\($0))" } ?? yrs
-                    } ?? "> 15 Jahre"
-                    let p5 = """
-                    • Neues Jahresbrutto: \(eur(inp.switchNewAnnualGross))  |  Pause: \(inp.switchStartDelayMonths) Mon.  |  Wachstum p.a.: \(pct(inp.switchAnnualGrowthPct))
-                    • Break-Even: Standard \(stdBe)  |  Sprinter \(sprBe)
-                    • Nach 5 Jahren: Standard \(eur(res.switchDeltaYear5Std, showPlus: true))  |  Sprinter \(eur(res.switchDeltaYear5Spr, showPlus: true))
-                    • Nach 10 Jahren: Standard \(eur(res.switchDeltaYear10Std, showPlus: true))  |  Sprinter \(eur(res.switchDeltaYear10Spr, showPlus: true))
-                    """
-                    p5.draw(in: CGRect(x: 36, y: 74, width: 523, height: 120), withAttributes: bodyAttrs)
-                    drawFooter()
-                }
-            }
+        if let url = VisualPDFReportGenerator.generate(
+            input: engine.input,
+            result: engine.result,
+            options: options
+        ) {
             self.pdfShareItem = IdentifiableURL(url: url)
-        } catch {
-            print("PDF export error: \(error)")
         }
     }
 }
 
-// MARK: - Settings & Multi-Page PDF Sheet
+// MARK: - Settings, Reset & Visual Multi-Page PDF Sheet
 
 struct SettingsAndPDFSheetView: View {
     let selectedTab: Int
     @Binding var themeMode: String
     @Binding var pdfOptions: PDFExportOptions
     let onOpenRecht2027: () -> Void
+    let onResetAll: () -> Void
     let onExportPDF: (PDFExportOptions) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var draftOptions: PDFExportOptions
+    @State private var showResetConfirm: Bool = false
 
     init(
         selectedTab: Int,
         themeMode: Binding<String>,
         pdfOptions: Binding<PDFExportOptions>,
         onOpenRecht2027: @escaping () -> Void,
+        onResetAll: @escaping () -> Void,
         onExportPDF: @escaping (PDFExportOptions) -> Void
     ) {
         self.selectedTab = selectedTab
         self._themeMode = themeMode
         self._pdfOptions = pdfOptions
         self.onOpenRecht2027 = onOpenRecht2027
+        self.onResetAll = onResetAll
         self.onExportPDF = onExportPDF
         self._draftOptions = State(initialValue: pdfOptions.wrappedValue)
     }
@@ -1887,13 +1682,13 @@ struct SettingsAndPDFSheetView: View {
     private var activeTabGuide: (title: String, summary: String) {
         switch selectedTab {
         case 0:
-            return ("Eingaben & § 32b Zeitstrahl", "Starten Sie mit Abfindung, Gehalt, Austritt und Frist. Wählen Sie bei Bedarf den Neu-Job-Startmonat in 2027 — Lückenmonate mit ALG 1 werden automatisch im § 32b Progressionsvorbehalt berücksichtigt.")
+            return ("Eingaben & § 32b Zeitstrahl", "Starten Sie mit Abfindung (bis 1 Mio. € oder exakte Eingabe per Tipp), Gehalt, Austritt und Frist. Lückenmonate mit ALG 1 werden automatisch im § 32b Progressionsvorbehalt berücksichtigt.")
         case 1:
             return ("Steuer-Hebel", "Steuern Sie bAV, Rürup, DRV V0210 (inkl. Defizit-Rechner) und PV-IAB manuell oder per Modus-Vorgabe.")
         case 2:
-            return ("Ergebnis 2027 / 2028", "Trennt echtes Bar-Netto (Sofort 2027 + FA Okt. 2028) sauber vom gebundenen Vorsorge-Kapital (bAV, Rürup, DRV).")
+            return ("Ergebnis 2027 / 2028", "Trennt echtes Bar-Netto (Sofort 2027 + FA Okt. 2028) sauber vom gebundenen Vorsorge-Kapital. Tabellen 1–4 lassen sich einzeln oder per „Alle öffnen“ aufklappen.")
         case 3:
-            return ("Reichweite / Cash-Burn", "Simuliert Ihre Liquiditätsreichweite ohne Job inklusive Puffer-/Mindestzeitlogik, 9M ALG 1, GKV und Oktober-2028-Brücke.")
+            return ("Reichweite / Cash-Burn", "Simuliert Ihre Liquiditätsreichweite ohne Job inklusive Puffer-Logik, ALG 1, GKV, Real-Zins (nach Steuer) und Oktober-2028-Brücke.")
         default:
             return ("Job-Switch", "Vergleicht den Vermögensverlauf bei Gehaltswechsel inklusive Startpause und Break-Even-Punkt.")
         }
@@ -1913,16 +1708,16 @@ struct SettingsAndPDFSheetView: View {
                     .padding(.vertical, 2)
                 }
 
-                Section("A4 PDF-Report (Mehrseitig · v27.2.4)") {
-                    Text("Seiten 1–3 (Eingaben, Steuer, Ergebnis) sind immer enthalten:")
+                Section("Visueller A4 PDF-Report (inkl. Grafiken & Tabellen)") {
+                    Text("Seiten 1–4 (Eingaben, Steuer, Ergebnis-Grafiken & alle Tabellen 1–4) sind immer enthalten:")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Toggle("Seite 4: Reichweite / Cash-Burn einfügen", isOn: $draftOptions.includeReichweite)
-                    Toggle("Seite 5: Job-Switch einfügen", isOn: $draftOptions.includeJobSwitch)
+                    Toggle("Seite 5: Reichweite (inkl. Zeitstrahl & Konto-Verlauf)", isOn: $draftOptions.includeReichweite)
+                    Toggle("Seite 6: Job-Switch (inkl. Break-Even-Verlauf)", isOn: $draftOptions.includeJobSwitch)
                     Button {
                         onExportPDF(draftOptions)
                     } label: {
-                        Label("PDF-Report erstellen & teilen", systemImage: "square.and.arrow.up")
+                        Label("PDF-Report erstellen & teilen", systemImage: "doc.richtext")
                             .font(.subheadline.weight(.semibold))
                     }
                 }
@@ -1942,24 +1737,40 @@ struct SettingsAndPDFSheetView: View {
                     }
                 }
 
+                Section("Eingaben zurücksetzen") {
+                    Button(role: .destructive) {
+                        showResetConfirm = true
+                    } label: {
+                        Label("Alle Eingaben auf Standard zurücksetzen", systemImage: "arrow.counterclockwise")
+                    }
+                }
+
                 Section("Rechtlicher Hinweis (§ 2 StBerG)") {
                     Text("Unverbindliche Modellrechnung auf Basis der gesetzlichen Parameter 2027. Keine Steuer- oder Rechtsberatung.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("Einstellungen & Info")
+            .navigationTitle("Einstellungen & Report")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Fertig") { dismiss() }
                 }
             }
+            .confirmationDialog("Alle Eingaben zurücksetzen?", isPresented: $showResetConfirm, titleVisibility: .visible) {
+                Button("Zurücksetzen", role: .destructive) {
+                    onResetAll()
+                }
+                Button("Abbrechen", role: .cancel) {}
+            } message: {
+                Text("Alle Werte in Eingaben, Steuer-Hebel, Reichweite und Job-Switch werden auf die Standardwerte zurückgesetzt.")
+            }
         }
     }
 }
 
-// MARK: - Sticky Bottom KPI Bar (Option A: Sofort 2027 + FA Okt. 2028 = Bar-Netto)
+// MARK: - Sticky Bottom KPI Bar
 
 struct StickyKPIBar: View {
     @EnvironmentObject var engine: TaxEngineHost
@@ -2042,7 +1853,81 @@ struct CompactSliderRow: View {
     }
 }
 
-// MARK: - Tab 1: Eingaben (Single-Line Pickers, Smart Defaults & § 32b Timeline)
+// MARK: - Adaptive 1M Abfindung Slider + Tappable Exact Input
+
+struct AdaptiveAbfindungSliderRow: View {
+    @Binding var amount: Double
+    @State private var showExactInputAlert = false
+    @State private var exactInputText = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("Abfindung Brutto")
+                    .font(.subheadline.weight(.medium))
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                Button {
+                    exactInputText = "\(Int(amount.rounded()))"
+                    showExactInputAlert = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(eur(amount))
+                            .font(.subheadline.bold())
+                            .monospacedDigit()
+                        Image(systemName: "pencil")
+                            .font(.caption2.weight(.semibold))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.blue.opacity(0.12))
+                    .foregroundStyle(.blue)
+                    .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Exakte Abfindung eingeben")
+            }
+
+            Slider(
+                value: Binding(
+                    get: { AdaptiveAbfindungCurve.position(for: amount) },
+                    set: { amount = AdaptiveAbfindungCurve.amount(for: $0) }
+                ),
+                in: 0...100
+            )
+            .controlSize(.small)
+
+            HStack {
+                Text("10k")
+                Spacer()
+                Text("200k")
+                Spacer()
+                Text("500k")
+                    .padding(.leading, 18)
+                Spacer()
+                Text("1 Mio. €")
+            }
+            .font(.system(size: 9.5))
+            .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 1)
+        .alert("Abfindung Brutto (€)", isPresented: $showExactInputAlert) {
+            TextField("z. B. 342500", text: $exactInputText)
+                .keyboardType(.numberPad)
+            Button("Übernehmen") {
+                let digitsOnly = exactInputText.filter { $0.isNumber }
+                if let parsed = Double(digitsOnly) {
+                    amount = min(2_000_000, max(0, parsed))
+                }
+            }
+            Button("Abbrechen", role: .cancel) {}
+        } message: {
+            Text("Geben Sie den exakten Bruttobetrag aus Ihrem Aufhebungsvertrag ein.")
+        }
+    }
+}
+
+// MARK: - Tab 1: Eingaben (Clean Start Without Schnell-Szenarien + Adaptive 1M Slider)
 
 struct InputsTabView: View {
     @EnvironmentObject var engine: TaxEngineHost
@@ -2055,37 +1940,7 @@ struct InputsTabView: View {
     var body: some View {
         Form {
             Section {
-                HStack(spacing: 6) {
-                    presetBtn("Standard", icon: "doc.text", key: "standard", tint: .blue)
-                    presetBtn("Sprinter", icon: "bolt.fill", key: "sprinter", tint: .orange)
-                    presetBtn("Privatier", icon: "sun.horizon.fill", key: "privatier", tint: .green)
-                    Button {
-                        engine.applyPreset("reset")
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                            .font(.caption.weight(.bold))
-                            .padding(.vertical, 8)
-                            .padding(.horizontal, 10)
-                            .background(Color.secondary.opacity(0.14))
-                            .foregroundStyle(.secondary)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Zurücksetzen")
-                }
-                .listRowInsets(EdgeInsets(top: 5, leading: 8, bottom: 5, trailing: 8))
-            } header: {
-                Text("Schnell-Szenarien (ohne PV-IAB)").font(.caption.weight(.semibold))
-            }
-
-            Section {
-                CompactSliderRow(
-                    title: "Abfindung Brutto",
-                    selectedInfoTopic: $selectedInfoTopic,
-                    value: $engine.input.bruttoAbfindung,
-                    range: 10_000...400_000,
-                    step: 5_000
-                )
+                AdaptiveAbfindungSliderRow(amount: $engine.input.bruttoAbfindung)
 
                 CompactSliderRow(
                     title: "Altes Monatsbrutto",
@@ -2096,7 +1951,7 @@ struct InputsTabView: View {
                 )
 
                 HStack(spacing: 8) {
-                    Text("Austrittsmonat 2027")
+                    Text("Austritt 2027")
                         .font(.subheadline.weight(.medium))
                         .lineLimit(1)
                     Spacer(minLength: 8)
@@ -2152,7 +2007,7 @@ struct InputsTabView: View {
                 .padding(.vertical, 1)
 
                 HStack(spacing: 8) {
-                    Text("Neuer Job in 2027")
+                    Text("Neuer Job 2027")
                         .font(.subheadline.weight(.medium))
                         .lineLimit(1)
                     Spacer(minLength: 8)
@@ -2395,23 +2250,6 @@ struct InputsTabView: View {
                 StickyKPIBar()
             }
         }
-    }
-
-    private func presetBtn(_ title: String, icon: String, key: String, tint: Color) -> some View {
-        Button {
-            engine.applyPreset(key)
-        } label: {
-            Label(title, systemImage: icon)
-                .font(.caption.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-                .background(tint.opacity(0.14))
-                .foregroundStyle(tint)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-        }
-        .buttonStyle(.plain)
     }
 }
 
@@ -2831,7 +2669,7 @@ struct DrvDeficitCalculatorSheet: View {
     }
 }
 
-// MARK: - Tab 3: Ergebnis (Pure Bar-Netto, Responsive iPad Grids, Interactive Charts & 4 Tables)
+// MARK: - Tab 3: Ergebnis (Decluttered: Collapsed Tables + Alle öffnen, Active-Only Tax Lever Summary)
 
 struct ResultsTabView: View {
     @EnvironmentObject var engine: TaxEngineHost
@@ -2839,10 +2677,11 @@ struct ResultsTabView: View {
     @Binding var selectedInfoTopic: StatutoryTopic?
     let onOpenPDFOptions: () -> Void
 
-    @State private var showTable1 = true
-    @State private var showTable2 = true
-    @State private var showTable3 = true
-    @State private var showTable4 = true
+    @State private var showTaxLevers = false
+    @State private var showTable1 = false
+    @State private var showTable2 = false
+    @State private var showTable3 = false
+    @State private var showTable4 = false
 
     private var isWide: Bool { horizontalSizeClass == .regular }
 
@@ -2852,6 +2691,28 @@ struct ResultsTabView: View {
 
     private var tableColumns: [GridItem] {
         Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: isWide ? 2 : 1)
+    }
+
+    private var allTablesExpanded: Bool {
+        let base = showTable1 && showTable2 && showTable3
+        return engine.result.vorsorgeTotalBrutto > 0 ? (base && showTable4) : base
+    }
+
+    private var activeLevers: [(title: String, amount: Double, pctVal: Double, color: Color)] {
+        var list: [(String, Double, Double, Color)] = []
+        if engine.result.bavSavings > 0.5 {
+            list.append(("bAV (Sofort 2027)", engine.result.bavSavings, engine.result.bavSavingsPct, .blue))
+        }
+        if engine.result.ruerupSavings > 0.5 {
+            list.append(("Rürup (§ 10)", engine.result.ruerupSavings, engine.result.ruerupSavingsPct, .indigo))
+        }
+        if engine.result.drvSavings > 0.5 {
+            list.append(("DRV V0210", engine.result.drvSavings, engine.result.drvSavingsPct, .teal))
+        }
+        if engine.result.iabSavings > 0.5 {
+            list.append(("PV-IAB (§ 7g)", engine.result.iabSavings, engine.result.iabSavingsPct, .green))
+        }
+        return list
     }
 
     var body: some View {
@@ -2889,16 +2750,34 @@ struct ResultsTabView: View {
                     )
                 }
 
-                if engine.input.taxOptimizationEnabled {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("STEUER-HEBEL ERSPARNIS")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        LazyVGrid(columns: kpiColumns, spacing: 8) {
-                            leverMiniCard("bAV (Sofort 2027)", amount: engine.result.bavSavings, pctVal: engine.result.bavSavingsPct, color: .blue)
-                            leverMiniCard("Rürup (§ 10)", amount: engine.result.ruerupSavings, pctVal: engine.result.ruerupSavingsPct, color: .indigo)
-                            leverMiniCard("DRV V0210", amount: engine.result.drvSavings, pctVal: engine.result.drvSavingsPct, color: .teal)
-                            leverMiniCard("PV-IAB (§ 7g)", amount: engine.result.iabSavings, pctVal: engine.result.iabSavingsPct, color: .green)
+                // Option 3: Active-only Tax Lever Summary Row
+                if engine.input.taxOptimizationEnabled && !activeLevers.isEmpty {
+                    DisclosureGroup(isExpanded: $showTaxLevers) {
+                        VStack(spacing: 6) {
+                            Divider().padding(.top, 4)
+                            ForEach(activeLevers, id: \.title) { lever in
+                                HStack {
+                                    Circle().fill(lever.color).frame(width: 7, height: 7)
+                                    Text(lever.title)
+                                        .font(.caption.weight(.medium))
+                                    Spacer()
+                                    Text("\(eur(lever.amount, showPlus: true)) (\(pct(lever.pctVal)))")
+                                        .font(.caption.bold())
+                                        .monospacedDigit()
+                                        .foregroundStyle(lever.color)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text("Steuer-Hebel Ersparnis (\(activeLevers.count) aktiv)")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Text(eur(engine.result.totalLeverSavings, showPlus: true))
+                                .font(.subheadline.bold())
+                                .monospacedDigit()
+                                .foregroundStyle(.green)
                         }
                     }
                     .padding(10)
@@ -2923,6 +2802,33 @@ struct ResultsTabView: View {
                         selectedInfoTopic: $selectedInfoTopic
                     )
                 }
+
+                // Option 1: Tables 1–4 Collapsed by Default + Alle öffnen Toggle
+                HStack {
+                    Text("DETAIL-ABRECHNUNG")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            let next = !allTablesExpanded
+                            showTable1 = next
+                            showTable2 = next
+                            showTable3 = next
+                            showTable4 = next
+                        }
+                    } label: {
+                        Label(
+                            allTablesExpanded ? "Alle schließen" : "Alle öffnen",
+                            systemImage: allTablesExpanded ? "rectangle.compress.vertical" : "rectangle.expand.vertical"
+                        )
+                        .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.blue)
+                }
+                .padding(.horizontal, 4)
+                .padding(.top, 2)
 
                 LazyVGrid(columns: tableColumns, spacing: 10) {
                     tableCard(
@@ -3034,9 +2940,9 @@ struct ResultsTabView: View {
                 }
 
                 Button(action: onOpenPDFOptions) {
-                    Label("A4 PDF-Report (Optionen & Export)", systemImage: "square.and.arrow.up")
+                    Label("Visueller A4 PDF-Report (Grafiken & Tabellen)", systemImage: "doc.richtext")
                         .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: isWide ? 360 : .infinity)
+                        .frame(maxWidth: isWide ? 380 : .infinity)
                         .padding(.vertical, 10)
                 }
                 .buttonStyle(.borderedProminent)
@@ -3117,23 +3023,6 @@ struct ResultsTabView: View {
         .padding(10)
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(RoundedRectangle(cornerRadius: 12))
-    }
-
-    private func leverMiniCard(_ title: String, amount: Double, pctVal: Double, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.caption2.weight(.medium)).foregroundStyle(.secondary)
-            Text(eur(amount, showPlus: true))
-                .font(.subheadline.bold())
-                .monospacedDigit()
-                .foregroundStyle(amount > 0 ? color : .secondary)
-            Text(amount > 0 ? pct(pctVal) : "0,0 %")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(color.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -3256,13 +3145,11 @@ struct CollapsibleSprinterWaterfallCard: View {
                         isExpanded.toggle()
                     }
                 } label: {
-                    HStack(spacing: 6) {
-                        Text(isExpanded ? "Sprinter Netto-Brücke (Wasserfall)" : "Sprinter Netto-Vorteil")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                    }
+                    Text(isExpanded ? "Sprinter Netto-Brücke (Wasserfall)" : "Sprinter Netto-Vorteil")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                 }
                 .buttonStyle(.plain)
 
@@ -3340,7 +3227,7 @@ struct CollapsibleSprinterWaterfallCard: View {
     }
 }
 
-// MARK: - Side-by-Side Interactive Donut Charts (Ergebnis · Matching Semantic Colors)
+// MARK: - Side-by-Side Interactive Donut Charts (Ergebnis)
 
 private struct DonutSliceItem: Identifiable {
     let id = UUID()
@@ -3482,7 +3369,7 @@ struct SideBySideResultDonutsCard: View {
     }
 }
 
-// MARK: - Tab 4: Reichweite (Responsive iPad 2-Column Parameter Grid)
+// MARK: - Tab 4: Reichweite (iPad Option B Split, Real-Zins Impact & Larger Timeline Icons)
 
 struct ReichweiteTabView: View {
     @EnvironmentObject var engine: TaxEngineHost
@@ -3497,7 +3384,7 @@ struct ReichweiteTabView: View {
 
     private var phaseMaxX: Double {
         let m = max(engine.result.standardRunwayMonths, engine.result.sprinterRunwayMonths, engine.result.faRefundMonthIndex)
-        return max(18, m * 1.40)
+        return max(18, m * 1.52)
     }
 
     private var winnerPill: (text: String, color: Color) {
@@ -3594,7 +3481,8 @@ struct ReichweiteTabView: View {
                         }
 
                         CompactSliderRow(
-                            title: "Real-Zins / Inflation p.a.",
+                            title: "Real-Zins p.a. (nach Steuer)",
+                            subtitle: "Netto-Rendite nach Abgeltungst. − Inflation",
                             topic: .realReturnInflation,
                             selectedInfoTopic: $selectedInfoTopic,
                             value: $engine.input.realReturnPct,
@@ -3611,12 +3499,19 @@ struct ReichweiteTabView: View {
                 .background(Color(.secondarySystemGroupedBackground))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
 
+                // Option B on iPad: Left stacked KPIs (~35%) + Right full-height MEILENSTEINE (~65%)
                 if isWide {
                     HStack(alignment: .top, spacing: 10) {
-                        runwayKpi("Standard (Frist)", months: engine.result.standardRunwayMonths, date: engine.result.standardDepletionDate, color: .orange)
-                        runwayKpi("Sprinter (Sofort)", months: engine.result.sprinterRunwayMonths, date: engine.result.sprinterDepletionDate, color: .green)
+                        VStack(spacing: 8) {
+                            runwayKpi("Standard (Frist)", months: engine.result.standardRunwayMonths, date: engine.result.standardDepletionDate, color: .orange)
+                            runwayKpi("Sprinter (Sofort)", months: engine.result.sprinterRunwayMonths, date: engine.result.sprinterDepletionDate, color: .green)
+                        }
+                        .frame(minWidth: 195, maxWidth: 235)
+
                         milestonesCard
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                 } else {
                     HStack(spacing: 8) {
                         runwayKpi("Standard (Frist)", months: engine.result.standardRunwayMonths, date: engine.result.standardDepletionDate, color: .orange)
@@ -3659,19 +3554,19 @@ struct ReichweiteTabView: View {
                             .annotation(position: .overlay) {
                                 if bar.duration >= max(5, phaseMaxX * 0.12) {
                                     Text("\(Int(bar.duration))M")
-                                        .font(.system(size: 9, weight: .bold))
+                                        .font(.system(size: 10, weight: .bold))
                                         .foregroundStyle(.white)
                                         .fixedSize()
                                 }
                             }
-                            .annotation(position: .trailing, spacing: 4) {
+                            .annotation(position: .trailing, spacing: 5) {
                                 if bar.isLast {
-                                    HStack(spacing: 3) {
+                                    HStack(spacing: 4) {
                                         Text(bar.strategy == "Sprinter" ? "🏃" : "🐢")
-                                            .font(.caption)
+                                            .font(.system(size: 23))
                                             .scaleEffect(x: -1, y: 1)
                                         Text(bar.endDateLabel)
-                                            .font(.caption2.bold())
+                                            .font(.system(size: 13.5, weight: .bold))
                                             .monospacedDigit()
                                             .foregroundStyle(bar.strategy == "Sprinter" ? .green : .orange)
                                     }
@@ -3698,7 +3593,7 @@ struct ReichweiteTabView: View {
                         "Privatier": Color.green
                     ])
                     .padding(.top, 14)
-                    .frame(height: 155)
+                    .frame(height: 162)
                 }
                 .padding(10)
                 .background(Color(.secondarySystemGroupedBackground))
@@ -3722,16 +3617,37 @@ struct ReichweiteTabView: View {
     }
 
     private var milestonesCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Text("MEILENSTEINE")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
             milestoneRow("ALG 1 endet", std: engine.result.standardAlg1EndDate, spr: engine.result.sprinterAlg1EndDate)
             milestoneRow("Geld aufgebraucht", std: engine.result.standardDepletionDate, spr: engine.result.sprinterDepletionDate)
             milestoneRow("Okt. 2028 Brücke", std: engine.result.standardBridgeSafe ? "Sicher" : "Engpass", spr: engine.result.sprinterBridgeSafe ? "Sicher" : "Engpass")
+            if abs(engine.input.realReturnPct) > 0.01 {
+                Divider()
+                HStack(spacing: 6) {
+                    Text("Real-Zins / Inflation")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Text("Std: \(eur(engine.result.standardRealReturnImpactEur, showPlus: true))")
+                        .font(.caption.bold())
+                        .monospacedDigit()
+                        .foregroundStyle(engine.result.standardRealReturnImpactEur >= 0 ? .green : .red)
+                        .lineLimit(1)
+                    Text("·").foregroundStyle(.secondary)
+                    Text("Spr: \(eur(engine.result.sprinterRealReturnImpactEur, showPlus: true))")
+                        .font(.caption.bold())
+                        .monospacedDigit()
+                        .foregroundStyle(engine.result.sprinterRealReturnImpactEur >= 0 ? .green : .red)
+                        .lineLimit(1)
+                }
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(12)
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
@@ -3752,17 +3668,26 @@ struct ReichweiteTabView: View {
     }
 
     private func milestoneRow(_ label: String, std: String, spr: String) -> some View {
-        HStack {
-            Text(label).font(.caption).foregroundStyle(.secondary)
-            Spacer()
-            Text("Std: \(std)").font(.caption.bold()).foregroundStyle(.orange)
+        HStack(spacing: 6) {
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Text("Std: \(std)")
+                .font(.caption.bold())
+                .foregroundStyle(.orange)
+                .lineLimit(1)
             Text("·").foregroundStyle(.secondary)
-            Text("Spr: \(spr)").font(.caption.bold()).foregroundStyle(.green)
+            Text("Spr: \(spr)")
+                .font(.caption.bold())
+                .foregroundStyle(.green)
+                .lineLimit(1)
         }
     }
 }
 
-// MARK: - Tab 5: Job-Switch (Responsive iPad Grid)
+// MARK: - Tab 5: Job-Switch (iPad Option B Split)
 
 struct JobSwitchTabView: View {
     @EnvironmentObject var engine: TaxEngineHost
@@ -3818,22 +3743,29 @@ struct JobSwitchTabView: View {
                 .background(Color(.secondarySystemGroupedBackground))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
 
+                // Option B on iPad: Left stacked Break-Even cards (~35%) + Right full-height Comparison (~65%)
                 if isWide {
                     HStack(alignment: .top, spacing: 10) {
-                        beCard(
-                            "Standard Break-Even",
-                            year: engine.result.breakEvenYearStandard,
-                            dateLabel: engine.result.breakEvenDateStandard,
-                            color: .orange
-                        )
-                        beCard(
-                            "Sprinter Break-Even",
-                            year: engine.result.breakEvenYearSprinter,
-                            dateLabel: engine.result.breakEvenDateSprinter,
-                            color: .green
-                        )
+                        VStack(spacing: 8) {
+                            beCard(
+                                "Standard Break-Even",
+                                year: engine.result.breakEvenYearStandard,
+                                dateLabel: engine.result.breakEvenDateStandard,
+                                color: .orange
+                            )
+                            beCard(
+                                "Sprinter Break-Even",
+                                year: engine.result.breakEvenYearSprinter,
+                                dateLabel: engine.result.breakEvenDateSprinter,
+                                color: .green
+                            )
+                        }
+                        .frame(minWidth: 195, maxWidth: 235)
+
                         comparisonCard
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }
+                    .fixedSize(horizontal: false, vertical: true)
                 } else {
                     HStack(spacing: 8) {
                         beCard(
@@ -3868,15 +3800,15 @@ struct JobSwitchTabView: View {
     }
 
     private var comparisonCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Text("VERGLEICH NACH JAHREN")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
             switchRow("Nach 5 Jahren", std: engine.result.switchDeltaYear5Std, spr: engine.result.switchDeltaYear5Spr)
             switchRow("Nach 10 Jahren", std: engine.result.switchDeltaYear10Std, spr: engine.result.switchDeltaYear10Spr)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(12)
         .background(Color(.secondarySystemGroupedBackground))
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
@@ -3900,12 +3832,12 @@ struct JobSwitchTabView: View {
     }
 
     private func switchRow(_ label: String, std: Double, spr: Double) -> some View {
-        HStack {
-            Text(label).font(.caption).foregroundStyle(.secondary)
-            Spacer()
-            Text("Std: \(eur(std, showPlus: true))").font(.caption.bold()).monospacedDigit().foregroundStyle(.orange)
+        HStack(spacing: 6) {
+            Text(label).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Spacer(minLength: 4)
+            Text("Std: \(eur(std, showPlus: true))").font(.caption.bold()).monospacedDigit().foregroundStyle(.orange).lineLimit(1)
             Text("·").foregroundStyle(.secondary)
-            Text("Spr: \(eur(spr, showPlus: true))").font(.caption.bold()).monospacedDigit().foregroundStyle(.green)
+            Text("Spr: \(eur(spr, showPlus: true))").font(.caption.bold()).monospacedDigit().foregroundStyle(.green).lineLimit(1)
         }
     }
 }
@@ -4095,7 +4027,7 @@ struct ReichweiteAreaChartCard: View {
     }
 }
 
-// MARK: - Tailored Job-Switch Area Chart (Auto-Cropped Past 0 € Break-Even)
+// MARK: - Tailored Job-Switch Area Chart
 
 struct SwitchAreaChartCard: View {
     let points: [DualSeriesPoint]
@@ -4108,10 +4040,8 @@ struct SwitchAreaChartCard: View {
     private var maxPlotYear: Double {
         let relevantCross: Double? = {
             switch filter {
-            case .standard:
-                return stdCrossX
-            case .sprinter:
-                return sprCrossX
+            case .standard: return stdCrossX
+            case .sprinter: return sprCrossX
             case .both:
                 if let s = stdCrossX, let p = sprCrossX { return max(s, p) }
                 return stdCrossX ?? sprCrossX
@@ -4284,6 +4214,553 @@ struct SwitchAreaChartCard: View {
         HStack(spacing: 4) {
             Circle().fill(color).frame(width: 7, height: 7)
             Text(text)
+        }
+    }
+}
+
+// MARK: - Full Visual Multi-Page A4 PDF Report Generator (ImageRenderer + Swift Charts)
+
+@MainActor
+private enum VisualPDFReportGenerator {
+    static let pageWidth: CGFloat = 595
+    static let pageHeight: CGFloat = 842
+
+    static func generate(input: SimulationInput, result: SimulationResult, options: PDFExportOptions) -> URL? {
+        let dateFormatter = DateFormatter()
+        dateFormatter.locale = Locale(identifier: "de_DE")
+        dateFormatter.dateStyle = .medium
+        let dateString = dateFormatter.string(from: Date())
+
+        var pages: [AnyView] = []
+        let totalPages = 4 + (options.includeReichweite ? 1 : 0) + (options.includeJobSwitch ? 1 : 0)
+
+        pages.append(AnyView(
+            PDFPageShell(title: "1. Eingaben & 2027-Zeitstrahl", page: 1, total: totalPages, date: dateString) {
+                PDFInputsPageContent(input: input, result: result)
+            }
+        ))
+        pages.append(AnyView(
+            PDFPageShell(title: "2. Steuer-Optimierung (4 Hebel)", page: 2, total: totalPages, date: dateString) {
+                PDFTaxPageContent(input: input, result: result)
+            }
+        ))
+        pages.append(AnyView(
+            PDFPageShell(title: "3. Ergebnis 2027 / 2028 · Grafiken", page: 3, total: totalPages, date: dateString) {
+                PDFResultsChartsPageContent(input: input, result: result)
+            }
+        ))
+        pages.append(AnyView(
+            PDFPageShell(title: "4. Ergebnis 2027 / 2028 · Detail-Tabellen", page: 4, total: totalPages, date: dateString) {
+                PDFResultsTablesPageContent(input: input, result: result)
+            }
+        ))
+
+        var pageNum = 4
+        if options.includeReichweite {
+            pageNum += 1
+            pages.append(AnyView(
+                PDFPageShell(title: "\(pageNum). Reichweite & Cash-Burn", page: pageNum, total: totalPages, date: dateString) {
+                    PDFReichweitePageContent(input: input, result: result)
+                }
+            ))
+        }
+        if options.includeJobSwitch {
+            pageNum += 1
+            pages.append(AnyView(
+                PDFPageShell(title: "\(pageNum). Job-Switch & Break-Even", page: pageNum, total: totalPages, date: dateString) {
+                    PDFJobSwitchPageContent(input: input, result: result)
+                }
+            ))
+        }
+
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("AbfindungsPilot_2027_Komplettbericht.pdf")
+        var mediaBox = CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight)
+        guard let consumer = CGDataConsumer(url: url as CFURL),
+              let ctx = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
+            return nil
+        }
+
+        for pageView in pages {
+            let renderer = ImageRenderer(
+                content: pageView
+                    .frame(width: pageWidth, height: pageHeight)
+                    .environment(\.colorScheme, .light)
+            )
+            renderer.scale = 2.0
+            renderer.render { size, renderInContext in
+                var box = CGRect(origin: .zero, size: size)
+                ctx.beginPage(mediaBox: &box)
+                renderInContext(ctx)
+                ctx.endPage()
+            }
+        }
+        ctx.closePDF()
+        return url
+    }
+}
+
+private struct PDFPageShell<Content: View>: View {
+    let title: String
+    let page: Int
+    let total: Int
+    let date: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("AbfindungsPilot 2027 · Komplettanalyse")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.blue)
+                    Text(title)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(.black)
+                }
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("Stand: \(date)")
+                        .font(.system(size: 9))
+                        .foregroundStyle(.gray)
+                    Text("Seite \(page) / \(total)")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.gray)
+                }
+            }
+            Divider()
+
+            content()
+
+            Spacer(minLength: 4)
+
+            Divider()
+            Text("Hinweis (§ 2 StBerG): Unverbindliche mathematische Modellrechnung auf Basis der Rechengrößen 2027 (inkl. § 32b & § 34 EStG). Keine Steuer- oder Rechtsberatung.")
+                .font(.system(size: 8))
+                .foregroundStyle(.gray)
+        }
+        .padding(.horizontal, 28)
+        .padding(.vertical, 24)
+        .background(Color.white)
+    }
+}
+
+private struct PDFSectionBox<Content: View>: View {
+    let title: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.system(size: 10.5, weight: .bold))
+                .foregroundStyle(.blue)
+            content()
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(white: 0.965))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(white: 0.88), lineWidth: 0.7))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+private func pdfRow(_ left: String, _ right: String, color: Color = .black, bold: Bool = false) -> some View {
+    HStack {
+        Text(left)
+            .font(.system(size: 9.5, weight: bold ? .semibold : .regular))
+            .foregroundStyle(bold ? .black : Color(white: 0.3))
+        Spacer()
+        Text(right)
+            .font(.system(size: 9.5, weight: bold ? .bold : .medium))
+            .monospacedDigit()
+            .foregroundStyle(color)
+    }
+}
+
+private func pdfKpiBox(_ title: String, value: String, sub: String, color: Color) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+        Text(title).font(.system(size: 8.5, weight: .medium)).foregroundStyle(.gray)
+        Text(value).font(.system(size: 13, weight: .bold)).monospacedDigit().foregroundStyle(color)
+        Text(sub).font(.system(size: 8)).foregroundStyle(.gray)
+    }
+    .padding(8)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(Color(white: 0.965))
+    .overlay(RoundedRectangle(cornerRadius: 8).stroke(color.opacity(0.35), lineWidth: 0.8))
+    .clipShape(RoundedRectangle(cornerRadius: 8))
+}
+
+private struct PDFInputsPageContent: View {
+    let input: SimulationInput
+    let result: SimulationResult
+
+    var body: some View {
+        VStack(spacing: 10) {
+            PDFSectionBox(title: "Basisdaten & Abfindung") {
+                pdfRow("Basis-Abfindung Brutto", eur(input.bruttoAbfindung), bold: true)
+                pdfRow("Altes Monatsbrutto", eur(input.altesMonatsgehalt))
+                pdfRow("Austrittsmonat 2027 · Kündigungsfrist", "Monat \(input.payoutMonth2027)/2027 · \(input.fristMonate) Mon.")
+                pdfRow("AG-Fiktivgehalt (LSt-Einbehalt)", "\(eur(result.effectiveAgFiktiv)) (\(result.isAgFiktivAutoDefault ? "Auto-Default" : "Manuell"))")
+                pdfRow("Sprinter-Option", input.turboEnabled ? "Aktiv (\(String(format: "%.1fx", input.turboFaktor)) · Bonus \(eur(result.sprinterBonusGross, showPlus: true)))" : "Aus", color: input.turboEnabled ? .orange : .gray)
+                if input.turboEnabled {
+                    pdfRow("ALG-1 Sperrzeit (max. 12 Wo.)", input.includeAlg1Loss ? "Abgezogen" : "Ohne Sperrzeit")
+                }
+            }
+
+            PDFSectionBox(title: "2027 Einkommen, Neu-Job & ALG-1 (§ 32b Progressionsvorbehalt)") {
+                pdfRow("Alt-AG in 2027", "\(result.oldJobMonths2027) Mon. = \(eur(result.oldJobGross2027))")
+                let newJobText = input.newJobStartMonth2027 >= 2
+                    ? "Ab Monat \(input.newJobStartMonth2027)/2027 (\(result.newJobMonths2027) Mon. = \(eur(result.newJobGross2027)))"
+                    : "Kein Neu-Job-Startmonat (Zusätzl. 2027: \(eur(result.newJobGross2027)))"
+                pdfRow("Neu-Job in 2027", newJobText)
+                pdfRow("ALG-1 in 2027 (§ 32b)", result.alg1Months2027 > 0 ? "\(result.alg1Months2027) Mon. = \(eur(result.alg1Ersatzleistung2027)) · Progression \(pct(result.progressionRatePct2027))" : "0 €", color: result.alg1Months2027 > 0 ? .cyan : .gray)
+                Divider()
+                pdfRow("Summe 2027 Brutto", eur(result.totalGross2027), bold: true)
+                pdfRow("Netto-Gehalt 2027 (geschätzt)", eur(result.netSalary2027), color: .green, bold: true)
+            }
+
+            PDFSectionBox(title: "Familie, Steuertarif & Krankenversicherung") {
+                pdfRow("Steuertarif", input.isSplitting ? "Ehegattensplitting (§ 32a Abs. 5)" : "Grundtarif")
+                if input.isSplitting {
+                    pdfRow("Partner-Gehalt 2027", eur(input.partnerGehalt2027))
+                    pdfRow("Splitting-Wirkung auf Abfindung", eur(result.splittingAdvantageEur, showPlus: true), color: result.splittingAdvantageEur >= 0 ? .green : .red, bold: true)
+                }
+                pdfRow("Kinderfreibeträge · ALG-1 Satz", "\(dec1(input.kinderZahl)) · \(Int(input.alg1SatzPct)) %")
+                pdfRow("Kirchensteuer", pct(input.churchRate * 100))
+                pdfRow("GKV vor Austritt · Zusatzbeitrag", "\(input.preExitGkv.displayName) · \(pct(input.kvZusatzbeitragPct))")
+            }
+        }
+    }
+}
+
+private struct PDFTaxPageContent: View {
+    let input: SimulationInput
+    let result: SimulationResult
+
+    var body: some View {
+        VStack(spacing: 10) {
+            PDFSectionBox(title: "Steuer-Optimierung Status & Sweet-Spots") {
+                pdfRow("Optimierung aktiv", input.taxOptimizationEnabled ? "Ja (Modus: \(input.solverMode.rawValue))" : "Deaktiviert (alle Hebel 0 €)", color: input.taxOptimizationEnabled ? .green : .gray, bold: true)
+                pdfRow("Rürup-Maximalrahmen (§ 10 Abs. 3)", "\(eur(result.ruerupMaxCap)) (Rest: \(eur(result.ruerupCapRemaining)))")
+                pdfRow("Rürup Cash-Plus Sweet-Spot", eur(result.ruerupSweetSpot))
+                pdfRow("PV-IAB Sweet-Spot (zvE → 0 €)", "\(eur(result.iabSweetSpotPurchase)) Kaufpreis")
+                Divider()
+                pdfRow("Gesamte Steuer-Ersparnis durch Hebel", eur(result.totalLeverSavings, showPlus: true), color: .green, bold: true)
+            }
+
+            PDFSectionBox(title: "Einzelwirkung aller 4 Steuer-Hebel") {
+                pdfRow("1. bAV-Umwandlung (§ 3 Nr. 63)", "\(eur(result.solvedBav))  →  Sofort-Ersparnis \(eur(result.bavSavings, showPlus: true)) (\(pct(result.bavSavingsPct)))", color: result.solvedBav > 0 ? .blue : .gray)
+                pdfRow("2. Rürup / Basisrente (§ 10)", "\(eur(result.solvedRuerup))  →  Ersparnis \(eur(result.ruerupSavings, showPlus: true)) (\(pct(result.ruerupSavingsPct)))", color: result.solvedRuerup > 0 ? .indigo : .gray)
+                pdfRow("3. DRV-Ausgleich (V0210)", "\(eur(result.solvedDrv))  →  Ersparnis \(eur(result.drvSavings, showPlus: true)) (\(pct(result.drvSavingsPct)))", color: result.solvedDrv > 0 ? .teal : .gray)
+                pdfRow("4. PV-Investition (50 % IAB § 7g)", "\(eur(result.solvedPvPurchase))  →  Ersparnis \(eur(result.iabSavings, showPlus: true)) (\(pct(result.iabSavingsPct)))", color: result.solvedPvPurchase > 0 ? .green : .gray)
+            }
+
+            if result.vorsorgeTotalBrutto > 0 {
+                PDFSectionBox(title: "Kapitalbindung & Vorsorge-Brutto") {
+                    pdfRow("Summe gebundenes Vorsorge-Kapital (bAV + Rürup + DRV)", eur(result.vorsorgeTotalBrutto), color: .teal, bold: true)
+                    pdfRow("Gesamt-Vermögen Ende 2028 (Bar-Liquidität + Vorsorge)", eur(result.endLiquidity2028 + result.vorsorgeTotalBrutto), bold: true)
+                }
+            }
+        }
+    }
+}
+
+private struct PDFResultsChartsPageContent: View {
+    let input: SimulationInput
+    let result: SimulationResult
+
+    private var barItems: [GrossToNetBarItem] {
+        [
+            GrossToNetBarItem(label: "Bar-Brutto", value: result.barBruttoVorSteuer, color: .gray),
+            GrossToNetBarItem(label: "Sofort 27", value: result.sofortNetto2027, color: .orange),
+            GrossToNetBarItem(label: "FA Okt. 28", value: max(0, result.finanzamtRefundOct2028), color: .green),
+            GrossToNetBarItem(label: "Bar-Netto", value: result.barNettoAbfindung, color: .blue)
+        ]
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                pdfKpiBox("Sofort-Netto 2027", value: eur(result.sofortNetto2027), sub: "nach AG-Einbehalt", color: .orange)
+                pdfKpiBox("FA-Erstattung Okt. 28", value: eur(result.finanzamtRefundOct2028, showPlus: true), sub: "§ 34 & § 32b EStG", color: result.finanzamtRefundOct2028 >= 0 ? .green : .red)
+                pdfKpiBox("Bar-Netto Abfindung", value: eur(result.barNettoAbfindung), sub: "Sofort + FA Okt. 28", color: .blue)
+                pdfKpiBox("Bar-Liquidität Ende 28", value: eur(result.endLiquidity2028), sub: "inkl. Netto-Gehalt 27", color: .purple)
+            }
+
+            HStack(spacing: 8) {
+                pdfDonutBox(
+                    title: "1. AG-Abrechnung (2027)",
+                    netLabel: "Sofort-Netto",
+                    netVal: max(0, result.sofortNetto2027),
+                    taxLabel: "LSt-Einbehalt",
+                    taxVal: max(0, result.upfrontPayrollTax)
+                )
+                pdfDonutBox(
+                    title: "2. FA-Endabrechnung (2028)",
+                    netLabel: "Bar-Netto",
+                    netVal: max(0, result.barNettoAbfindung),
+                    taxLabel: "Endg. Steuer",
+                    taxVal: max(0, result.totalTaxFinal)
+                )
+            }
+
+            PDFSectionBox(title: "Abfindung: Bar-Brutto → Bar-Netto") {
+                Chart(barItems) { item in
+                    BarMark(
+                        x: .value("Stufe", item.label),
+                        y: .value("€", item.value)
+                    )
+                    .foregroundStyle(item.color)
+                    .cornerRadius(4)
+                    .annotation(position: .top) {
+                        Text(eur(item.value))
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(.black)
+                    }
+                }
+                .frame(height: 155)
+            }
+
+            if input.turboEnabled && !result.waterfallSteps.isEmpty {
+                PDFSectionBox(title: "Sprinter Netto-Brücke (Wasserfall · Bilanz \(eur(result.sprinterNetGain, showPlus: true)))") {
+                    Chart(result.waterfallSteps) { step in
+                        BarMark(
+                            xStart: .value("Start", step.start),
+                            xEnd: .value("Ende", step.end),
+                            y: .value("Position", step.label)
+                        )
+                        .foregroundStyle(step.isTotal ? (step.delta >= 0 ? Color.blue : Color.red) : (step.delta >= 0 ? Color.green : Color.orange))
+                        .cornerRadius(3)
+                    }
+                    .frame(height: 165)
+                }
+            }
+        }
+    }
+
+    private func pdfDonutBox(title: String, netLabel: String, netVal: Double, taxLabel: String, taxVal: Double) -> some View {
+        let slices = [
+            DonutSliceItem(label: netLabel, value: netVal, color: .green),
+            DonutSliceItem(label: taxLabel, value: taxVal, color: .red)
+        ]
+        return PDFSectionBox(title: title) {
+            HStack(spacing: 10) {
+                Chart(slices) { item in
+                    SectorMark(angle: .value("Betrag", item.value), innerRadius: .ratio(0.6), angularInset: 1.5)
+                        .foregroundStyle(item.color)
+                }
+                .frame(width: 95, height: 95)
+
+                VStack(alignment: .leading, spacing: 5) {
+                    pdfRow(netLabel, eur(netVal), color: .green, bold: true)
+                    pdfRow(taxLabel, eur(taxVal), color: .red, bold: true)
+                    Divider()
+                    pdfRow("Bar-Brutto", eur(netVal + taxVal), bold: true)
+                }
+            }
+        }
+    }
+}
+
+private struct PDFResultsTablesPageContent: View {
+    let input: SimulationInput
+    let result: SimulationResult
+
+    var body: some View {
+        VStack(spacing: 8) {
+            PDFSectionBox(title: "1. Sofort-Abrechnung AG (2027)") {
+                pdfRow("Basis-Abfindung Brutto", eur(input.bruttoAbfindung))
+                if input.turboEnabled {
+                    pdfRow("+ Sprinter-Prämie Brutto", eur(result.sprinterBonusGross, showPlus: true), color: .green)
+                    pdfRow("= Effektive Abfindung Brutto", eur(result.effectiveAbfindung), bold: true)
+                }
+                if result.solvedBav > 0 {
+                    pdfRow("− bAV-Umwandlung (§ 3 Nr. 63)", eur(-result.solvedBav), color: .blue)
+                }
+                if result.solvedDrv > 0 {
+                    pdfRow("− DRV-Direktzahlung (V0210)", eur(-result.solvedDrv), color: .teal)
+                }
+                pdfRow("= Bar-Brutto vor Steuer", eur(result.barBruttoVorSteuer), bold: true)
+                pdfRow("− AG Lohnsteuer-Einbehalt (\(pct(result.upfrontTaxRatePct)))", eur(-result.upfrontPayrollTax), color: .red)
+                Divider()
+                pdfRow("= Sofort-Netto 2027", eur(result.sofortNetto2027), color: .orange, bold: true)
+            }
+
+            PDFSectionBox(title: "2. Endabrechnung Finanzamt (2028, inkl. § 34 & § 32b)") {
+                pdfRow("Bar-Brutto vor Steuer", eur(result.barBruttoVorSteuer))
+                pdfRow("2027 Brutto (Alt-AG + Neu-Job)", eur(result.totalGross2027))
+                if result.alg1Months2027 > 0 {
+                    pdfRow("ALG-1 2027 (§ 32b · \(pct(result.progressionRatePct2027)))", eur(result.alg1Ersatzleistung2027), color: .cyan)
+                }
+                pdfRow("Endgültige Steuer (§ 34 · \(pct(result.finalTaxRatePct)))", eur(-result.totalTaxFinal), color: result.totalTaxFinal >= 0 ? .red : .green)
+                if input.kinderZahl > 0 {
+                    pdfRow("Kinder-Vorteil (§ 31)", eur(result.kinderBenefitNet, showPlus: true), color: .green)
+                }
+                Divider()
+                pdfRow("= Bar-Netto Abfindung", eur(result.barNettoAbfindung), color: .blue, bold: true)
+                pdfRow("+ FA-Erstattung Okt. 2028", eur(result.finanzamtRefundOct2028, showPlus: true), color: result.finanzamtRefundOct2028 >= 0 ? .green : .red, bold: true)
+            }
+
+            PDFSectionBox(title: "3. Harter Liquiditäts-Zeitstrahl (2027 → Ende 2028)") {
+                pdfRow("Cash-In: Sofort-Netto Abfindung", eur(result.sofortNetto2027), bold: true)
+                pdfRow("+ Cash-In: Netto-Gehalt 2027", eur(result.netSalary2027, showPlus: true), color: .green)
+                if result.alg1Ersatzleistung2027 > 0 {
+                    pdfRow("+ Cash-In: ALG 1 in 2027 (\(result.alg1Months2027) M.)", eur(result.alg1Ersatzleistung2027, showPlus: true), color: .cyan)
+                }
+                if result.solvedRuerup > 0 {
+                    pdfRow("− Cash-Out: Rürup-Einzahlung", eur(-result.solvedRuerup), color: .indigo)
+                }
+                if result.ruhensGkvTotal > 0 {
+                    pdfRow("− Cash-Out: Freiwillige GKV (Ruhenszeit)", eur(-result.ruhensGkvTotal), color: .red)
+                }
+                Divider()
+                pdfRow("= KONTO-CASH am 31.12.2027", eur(result.kontoCashEnd2027), bold: true)
+                pdfRow("+ Cash-In: FA-Erstattung Okt. 2028", eur(result.finanzamtRefundOct2028, showPlus: true), color: result.finanzamtRefundOct2028 >= 0 ? .green : .red)
+                Divider()
+                pdfRow("= BAR-LIQUIDITÄT Ende 2028", eur(result.endLiquidity2028), color: .purple, bold: true)
+            }
+
+            if result.vorsorgeTotalBrutto > 0 {
+                PDFSectionBox(title: "4. Vorsorge-Kapital (Zukunft · Brutto investiert)") {
+                    if result.solvedBav > 0 { pdfRow("bAV-Umwandlung (§ 3 Nr. 63)", eur(result.solvedBav), color: .blue) }
+                    if result.solvedRuerup > 0 { pdfRow("Rürup / Basisrente (§ 10)", eur(result.solvedRuerup), color: .indigo) }
+                    if result.solvedDrv > 0 { pdfRow("DRV-Ausgleich (V0210)", eur(result.solvedDrv), color: .teal) }
+                    Divider()
+                    pdfRow("= Summe Vorsorge-Brutto", eur(result.vorsorgeTotalBrutto), color: .teal, bold: true)
+                    pdfRow("Gesamt-Vermögen Ende 28 (Cash + Vorsorge)", eur(result.endLiquidity2028 + result.vorsorgeTotalBrutto), bold: true)
+                }
+            }
+        }
+    }
+}
+
+private struct PDFReichweitePageContent: View {
+    let input: SimulationInput
+    let result: SimulationResult
+
+    private var phaseMaxX: Double {
+        let m = max(result.standardRunwayMonths, result.sprinterRunwayMonths, result.faRefundMonthIndex)
+        return max(18, m * 1.45)
+    }
+
+    var body: some View {
+        VStack(spacing: 9) {
+            PDFSectionBox(title: "Parameter & Meilensteine") {
+                pdfRow("Monatl. Netto-Ausgaben · Day-0 Abfluss", "\(eur(input.monthlyExpenses))/Mo · \(eur(input.upfrontSpend2027))")
+                pdfRow("ALG-1 Anspruch · GKV nach ALG 1", "\(input.alg1ClaimMonths) Mon. (\(Int(input.alg1SatzPct)) %) · \(eur(result.effectivePostGkvMonthly))/Mo")
+                pdfRow("Real-Zins p.a. (nach Steuer)", pct(input.realReturnPct))
+                Divider()
+                pdfRow("Standard (Frist) vs. Sprinter (Sofort)", "Std: \(result.standardRunwayMonths >= 72 ? "> 72 M." : "\(Int(result.standardRunwayMonths)) M.") (\(result.standardDepletionDate))  ·  Spr: \(result.sprinterRunwayMonths >= 72 ? "> 72 M." : "\(Int(result.sprinterRunwayMonths)) M.") (\(result.sprinterDepletionDate))", bold: true)
+                pdfRow("ALG 1 endet", "Std: \(result.standardAlg1EndDate)  ·  Spr: \(result.sprinterAlg1EndDate)")
+                pdfRow("Okt. 2028 Brücke", "Std: \(result.standardBridgeSafe ? "Sicher" : "Engpass")  ·  Spr: \(result.sprinterBridgeSafe ? "Sicher" : "Engpass")")
+                if abs(input.realReturnPct) > 0.01 {
+                    pdfRow("Real-Zins / Inflation Effekt", "Std: \(eur(result.standardRealReturnImpactEur, showPlus: true))  ·  Spr: \(eur(result.sprinterRealReturnImpactEur, showPlus: true))", color: result.standardRealReturnImpactEur >= 0 ? .green : .red, bold: true)
+                }
+            }
+
+            PDFSectionBox(title: "Lebensphasen-Zeitstrahl") {
+                Chart {
+                    ForEach(result.runwayPhaseBars) { bar in
+                        BarMark(
+                            xStart: .value("Start", bar.startMonth),
+                            xEnd: .value("Ende", bar.endMonth),
+                            y: .value("Strategie", bar.strategy)
+                        )
+                        .foregroundStyle(by: .value("Phase", bar.phase))
+                        .cornerRadius(3)
+                        .annotation(position: .trailing, spacing: 4) {
+                            if bar.isLast {
+                                Text(bar.endDateLabel)
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(bar.strategy == "Sprinter" ? .green : .orange)
+                            }
+                        }
+                    }
+                    RuleMark(x: .value("FA Okt. 28", result.faRefundMonthIndex))
+                        .foregroundStyle(Color.purple.opacity(0.8))
+                        .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [3, 3]))
+                }
+                .chartXScale(domain: 0...phaseMaxX)
+                .chartForegroundStyleScale([
+                    "Gehalt/Frist": Color.blue,
+                    "Ruhenszeit": Color.orange,
+                    "ALG 1": Color.cyan,
+                    "Privatier": Color.green
+                ])
+                .frame(height: 135)
+            }
+
+            PDFSectionBox(title: "Konto-Verlauf (€) · Standard (Orange) vs. Sprinter (Grün)") {
+                Chart {
+                    ForEach(result.runwayCurve) { pt in
+                        LineMark(x: .value("Monat", pt.x), y: .value("Standard", pt.standardVal), series: .value("L", "Std"))
+                            .foregroundStyle(Color.orange)
+                            .lineStyle(StrokeStyle(lineWidth: 2))
+                        LineMark(x: .value("Monat", pt.x), y: .value("Sprinter", pt.sprinterVal), series: .value("L", "Spr"))
+                            .foregroundStyle(Color.green)
+                            .lineStyle(StrokeStyle(lineWidth: 2))
+                    }
+                    RuleMark(x: .value("FA Okt. 28", result.faRefundMonthIndex))
+                        .foregroundStyle(Color.purple.opacity(0.8))
+                        .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [3, 3]))
+                }
+                .frame(height: 225)
+            }
+        }
+    }
+}
+
+private struct PDFJobSwitchPageContent: View {
+    let input: SimulationInput
+    let result: SimulationResult
+
+    private var maxPlotYear: Double {
+        if let s = result.breakEvenYearStandard, let p = result.breakEvenYearSprinter {
+            return Double(min(15, max(4, Int(ceil(max(s, p))) + 1)))
+        }
+        if let c = result.breakEvenYearStandard ?? result.breakEvenYearSprinter {
+            return Double(min(15, max(4, Int(ceil(c)) + 1)))
+        }
+        return 15.0
+    }
+
+    private var visiblePoints: [DualSeriesPoint] {
+        result.switchCurve.filter { $0.x <= maxPlotYear }
+    }
+
+    var body: some View {
+        VStack(spacing: 10) {
+            PDFSectionBox(title: "Parameter & Break-Even-Vergleich") {
+                pdfRow("Altes vs. Neues Jahresbrutto", "\(eur(input.altesMonatsgehalt * 12))  →  \(eur(input.switchNewAnnualGross))")
+                pdfRow("Pause bis Neustart · Wachstum p.a.", "\(input.switchStartDelayMonths) Mon. · \(pct(input.switchAnnualGrowthPct))")
+                Divider()
+                let stdBe = result.breakEvenYearStandard.map { "\(dec1($0)) J. (\(result.breakEvenDateStandard ?? ""))" } ?? "> 15 Jahre (dauerhaft Plus)"
+                let sprBe = result.breakEvenYearSprinter.map { "\(dec1($0)) J. (\(result.breakEvenDateSprinter ?? ""))" } ?? "> 15 Jahre (dauerhaft Plus)"
+                pdfRow("Standard Break-Even", stdBe, color: .orange, bold: true)
+                pdfRow("Sprinter Break-Even", sprBe, color: .green, bold: true)
+                pdfRow("Vermögens-Vorsprung nach 5 Jahren", "Std: \(eur(result.switchDeltaYear5Std, showPlus: true))  ·  Spr: \(eur(result.switchDeltaYear5Spr, showPlus: true))")
+                pdfRow("Vermögens-Vorsprung nach 10 Jahren", "Std: \(eur(result.switchDeltaYear10Std, showPlus: true))  ·  Spr: \(eur(result.switchDeltaYear10Spr, showPlus: true))")
+            }
+
+            PDFSectionBox(title: "Vermögens-Vorsprung (€) · Standard (Orange) vs. Sprinter (Grün)") {
+                Chart {
+                    ForEach(visiblePoints) { pt in
+                        LineMark(x: .value("Jahr", pt.x), y: .value("Standard", pt.standardVal), series: .value("L", "Std"))
+                            .foregroundStyle(Color.orange)
+                            .lineStyle(StrokeStyle(lineWidth: 2.2))
+                        LineMark(x: .value("Jahr", pt.x), y: .value("Sprinter", pt.sprinterVal), series: .value("L", "Spr"))
+                            .foregroundStyle(Color.green)
+                            .lineStyle(StrokeStyle(lineWidth: 2.2))
+                    }
+                    RuleMark(y: .value("Break-Even", 0))
+                        .foregroundStyle(Color.red.opacity(0.75))
+                        .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [4, 4]))
+                    RuleMark(x: .value("FA Okt. 28", 2.0))
+                        .foregroundStyle(Color.purple.opacity(0.75))
+                        .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [4, 4]))
+                }
+                .chartXScale(domain: 0...maxPlotYear)
+                .frame(height: 310)
+            }
         }
     }
 }
