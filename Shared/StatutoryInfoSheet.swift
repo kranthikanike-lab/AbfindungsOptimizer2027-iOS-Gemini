@@ -3,11 +3,11 @@ import SwiftUI
 // MARK: - Statutory Info Topics & Sheet
 
 enum StatutoryTopic: String, Identifiable {
-    case recht2027
-    case tarifSplitting
+    case law2027
+    case tariffSplitting
+    case werbungskosten2027
+    case churchTaxRemission
     case preExitGkv
-    case extraWerbungskosten
-    case kirchensteuerTeilerlass
     case agFiktiv
     case sprinterLegal
     case sprinterWaterfall
@@ -20,7 +20,7 @@ enum StatutoryTopic: String, Identifiable {
     case ruerup10
     case drvV0210
     case pvIab7g
-    case kvPrepay10
+    case kvPrepayment10
     case postAlg1Gkv
     case realReturnInflation
     case liquidityTimeline
@@ -37,252 +37,244 @@ private struct StatutoryInfoContent {
 
 private func infoContent(for topic: StatutoryTopic) -> StatutoryInfoContent {
     switch topic {
-    case .recht2027:
+    case .law2027:
         return StatutoryInfoContent(
-            title: "Gesetzliche Parameter 2027",
+            title: "2027 Statutory Tax Parameters",
             subtitle: "EStG §§ 32a, 32b, 34, 10, 7g · SGB III & SGB V",
             sections: [
-                ("Einkommensteuer 2027 (§ 32a EStG)",
-                 "Grundfreibetrag 12.564 € (Splitting: 25.128 €), Spitzensteuersatz 42 % ab 70.600 € und 45 % ab 285.000 € (Einzelveranlagung). Arbeitnehmer-Pauschbetrag: 1.430 €."),
-                ("Fünftelregelung (§ 34 EStG) & § 32b EStG",
-                 "Tarifermäßigung für außerordentliche Einkünfte (Abfindung) bei Zusammenballung in einem Kalenderjahr. Lohnersatzleistungen wie ALG 1 in 2027 fließen über den besonderen Steuersatz (§ 32b Abs. 2 EStG) in die Progression ein."),
-                ("Zusammenballung & 10-%-Grenze",
-                 "Wird eine Abfindung über zwei Kalenderjahre verteilt, geht § 34 EStG regelmäßig verloren — Ausnahme: geringfügige Teilleistung (≤ 10 % der Hauptleistung). Eine 100-%-Verschiebung in den Januar des Folgejahres erhält dagegen die volle Fünftelregelung."),
-                ("Hinweis (§ 2 StBerG)",
-                 "Unverbindliche Modellrechnung auf Basis der Rechengrößen 2027. Keine Steuer- oder Rechtsberatung.")
+                ("2027 Income Tax Schedule (§ 32a EStG)",
+                 "Basic tax-free allowance: 12,564 € (Splitting: 25,128 €). Top marginal rate: 42% from 70,600 € and 45% from 285,000 € (single filing)."),
+                ("One-Fifth Rule (§ 34 EStG) & § 32b EStG",
+                 "Tax relief for extraordinary severance income paid in a lump sum within one calendar year. Unemployment benefits (ALG 1) received in 2027 enter the progressive tax rate calculation via § 32b Abs. 2 EStG."),
+                ("Lump-Sum Concentration & 10% Rule",
+                 "Splitting a severance payout across two calendar years generally forfeits § 34 EStG relief unless the smaller installment is minor (≤ 10% of the main payment). Shifting 100% into January of the following year preserves full § 34 relief."),
+                ("Legal Disclaimer (§ 2 StBerG)",
+                 "Non-binding mathematical simulation based on 2027 German statutory parameters. Does not constitute tax or legal advice.")
             ]
         )
-    case .tarifSplitting:
+    case .tariffSplitting:
         return StatutoryInfoContent(
-            title: "Grundtarif vs. Ehegattensplitting",
-            subtitle: "§ 32a Abs. 5 EStG · Partnergehalt & § 34",
+            title: "Single Tariff vs. Joint Splitting",
+            subtitle: "§ 32a Abs. 5 EStG · Partner Income & § 34",
             sections: [
-                ("Wirkung auf die Abfindung",
-                 "Beim Splittingtarif wird das gemeinsame zvE halbiert und der Tarif verdoppelt. Je nach Partnergehalt und Fünftelregelung kann der Abfindungsvorteil gegenüber dem Grundtarif höher oder geringer ausfallen.")
+                ("Impact on Severance Tax",
+                 "Under joint filing (Ehegattensplitting), combined taxable income is halved, taxed on the single schedule, and doubled. Depending on your partner's 2027 income, joint filing can increase or reduce § 34 severance tax savings compared to single filing.")
+            ]
+        )
+    case .werbungskosten2027:
+        return StatutoryInfoContent(
+            title: "Additional Work-Related Expenses (> 1,430 €)",
+            subtitle: "§ 9a EStG · Employee Flat Deduction & Exit Costs",
+            sections: [
+                ("1,430 € Flat Deduction Already Included",
+                 "The engine already deducts the 2027 employee flat allowance (Arbeitnehmer-Pauschbetrag of 1,430 €) automatically. Only expenses above 1,430 € generate additional tax relief."),
+                ("Eligible Exit & Job-Search Expenses",
+                 "Enter only the amount exceeding 1,430 € — such as employment lawyer fees for the severance agreement, tax advisory costs, outplacement/career coaching, or job application expenses. Lowering base income also amplifies § 34 one-fifth rule savings.")
+            ]
+        )
+    case .churchTaxRemission:
+        return StatutoryInfoContent(
+            title: "50% Church Tax Partial Remission",
+            subtitle: "Kirchensteuer-Teilerlass on Severance (§ 34 EStG)",
+            sections: [
+                ("What Is Remitted (50% Rule)",
+                 "Almost all Protestant regional churches (Landeskirchen) and most Catholic dioceses grant a discretionary 50% remission (Teilerlass) of the church tax attributable to extraordinary severance income."),
+                ("Discretionary — No Automatic Legal Entitlement",
+                 "The partial remission is an equitable relief decision by the church authority, not an automatic statutory right. Some dioceses grant higher reductions from age 55 or in cases of special hardship."),
+                ("Eligibility Requirements",
+                 "• Active church membership at the time of application (leaving the church beforehand normally disqualifies the request).\n• Finalized 2027 income tax assessment (bestandskräftiger Steuerbescheid) and full prior payment of the assessed church tax."),
+                ("How & Where to Apply (Not at the Finanzamt)",
+                 "Submit an informal written application (or online form) retroactively to your competent Landeskirche, diocese, or Kirchensteueramt (listed in the legal remedies notice of your tax assessment), enclosing copies of your tax assessment and severance agreement."),
+                ("Special Expense Deduction (§ 10 Abs. 1 Nr. 4 EStG) & Bavaria",
+                 "Any church tax refunded reduces your deductible church tax special expenses in the year of receipt (Erstattungsüberhang), slightly reducing the multi-year net benefit below a pure 50%. In Bavaria, where no statutory church-tax cap exists, Bavarian church tax offices also review 50% severance remissions on application.")
             ]
         )
     case .preExitGkv:
         return StatutoryInfoContent(
-            title: "GKV / PKV vor Austritt & Ruhenszeit",
-            subtitle: "SGB V · Nachlauf & freiwillige Beiträge",
+            title: "Health Insurance Before Exit & Waiting Period",
+            subtitle: "SGB V · 1-Month Post-Employment Coverage & Voluntary Rates",
             sections: [
-                ("Pflicht-GKV vs. Freiwillig / PKV",
-                 "Bei Pflichtversicherten greift im ersten Monat nach Beschäftigungsende häufig der gesetzliche Nachlauf (§ 19 Abs. 2 SGB V), bevor ggf. freiwillige Beiträge anfallen.")
-            ]
-        )
-    case .extraWerbungskosten:
-        return StatutoryInfoContent(
-            title: "Zusätzl. Werbungskosten (über 1.430 €)",
-            subtitle: "§ 9 / § 9a EStG · Ausstiegskosten & Bewerbung",
-            sections: [
-                ("Warum erst ab > 1.430 €?",
-                 "Der Arbeitnehmer-Pauschbetrag 2027 (1.430 €) wird vom Finanzamt automatisch berücksichtigt und ist im Rechner bereits vollständig abgezogen. Erst Ausgaben darüber hinaus senken Ihre Steuerlast zusätzlich."),
-                ("Typische absetzbare Kosten",
-                 "Arbeitsrechtsanwalt / Gerichtskosten zum Aufhebungsvertrag, Steuerberatung (Anlage N), Karriere-Coaching / Outplacement, Bewerbungskosten, Pendlerpauschale oder Homeoffice-Pauschale."),
-                ("Verstärkte Wirkung im Abfindungsjahr",
-                 "Jeder Euro oberhalb von 1.430 € senkt Ihr zu versteuerndes Einkommen 2027 und verstärkt über die Fünftelregelung (§ 34 EStG) die Steuererstattung im Endbescheid 2028.")
-            ]
-        )
-    case .kirchensteuerTeilerlass:
-        return StatutoryInfoContent(
-            title: "Kirchensteuer-Teilerlass (50 %)",
-            subtitle: "Billigkeitserlass bei Abfindungen (§ 34 EStG)",
-            sections: [
-                ("50-%-Regel (kein Rechtsanspruch)",
-                 "Nahezu alle evangelischen Landeskirchen und die meisten katholischen (Erz-)Bistümer gewähren auf Antrag aus Billigkeitsgründen einen Teilerlass von regelmäßig 50 % der Kirchensteuer, die auf die Abfindung entfällt. Es besteht jedoch kein gesetzlicher Rechtsanspruch — die Entscheidung liegt im Ermessen der jeweiligen Kirche."),
-                ("Voraussetzungen",
-                 "• Aktive Kirchenmitgliedschaft zum Zeitpunkt der Antragstellung (bei vorherigem Kirchenaustritt wird der Erlass regelmäßig abgelehnt).\n• Bestandskräftiger Einkommensteuerbescheid 2027 sowie vollständige Zahlung der festgesetzten Kirchensteuer."),
-                ("Antragstellung (nicht beim Finanzamt)",
-                 "Der Arbeitgeber behält 2027 zunächst 100 % Kirchensteuer ein. Der formlose Antrag wird nachträglich direkt bei der zuständigen Landeskirche, Diözese bzw. dem Kirchensteueramt gestellt (Kopie von Steuerbescheid + Abfindungsvereinbarung beilegen)."),
-                ("Sonderausgaben & Bayern-Hinweis",
-                 "Eine Erstattung mindert im Zuflussjahr (2028/2029) den Sonderausgabenabzug für Kirchensteuer (§ 10 Abs. 1 Nr. 4 EStG). Auch in Bayern (ohne gesetzliche Kappung) prüfen die Kirchensteuerämter den 50-%-Teilerlass als Billigkeitsmaßnahme.")
+                ("Mandatory GKV vs. Voluntary GKV / Private PKV",
+                 "For employees in mandatory statutory health insurance (Pflicht-GKV), § 19 Abs. 2 SGB V generally provides up to 1 month of free post-employment coverage before voluntary contributions apply during a Sprinter waiting period.")
             ]
         )
     case .agFiktiv:
         return StatutoryInfoContent(
-            title: "AG-Fiktivgehalt (Lohnsteuer-Einbehalt 2027)",
-            subtitle: "Vorläufiger Lohnsteuerabzug beim Arbeitgeber",
+            title: "Employer Reference Salary (Payroll Withholding)",
+            subtitle: "Provisional 2027 Wage Tax Deduction",
             sections: [
-                ("Auto-Default vs. Manuell",
-                 "Ohne eigenen Eingabewert wird ein sinnvoller Richtwert aus dem Gehalt 2027 abgeleitet. Der endgültige Ausgleich erfolgt über die Einkommensteuerveranlagung 2028.")
+                ("Auto-Default vs. Manual Override",
+                 "If left on Auto, the engine derives a realistic reference salary from your 2027 annual gross income. Any over- or under-withheld wage tax is reconciled in your final 2028 income tax assessment.")
             ]
         )
     case .sprinterLegal:
         return StatutoryInfoContent(
-            title: "Sprinter-Option (Vorzeitiger Austritt)",
-            subtitle: "Sprinter-Prämie & frühere Beendigung",
+            title: "Sprinter Option (Early Exit)",
+            subtitle: "Sprinter Bonus & Earlier Termination Date",
             sections: [
-                ("Funktionsweise",
-                 "Bei vorzeitigem Ausscheiden vor Ablauf der Kündigungsfrist wird eine zusätzliche Prämie (Faktor × Monatsbrutto × Fristmonate) angesetzt; gleichzeitig entfallen reguläre Gehaltsmonate und es können Ruhens- bzw. Sperrzeiten greifen.")
+                ("How It Works",
+                 "Exiting before the end of your contractual notice period generates an additional severance bonus (Factor × Monthly Gross × Notice Months) while foregoing regular notice-period salary and potentially triggering ALG 1 waiting/suspension periods.")
             ]
         )
     case .sprinterWaterfall:
         return StatutoryInfoContent(
-            title: "Sprinter Netto-Brücke (Wasserfall)",
-            subtitle: "Netto-Prämie, Fünftel-Hebel & Gegenkosten",
+            title: "Sprinter Net Bridge (Waterfall)",
+            subtitle: "Net Bonus, One-Fifth Leverage & Opportunity Costs",
             sections: [
-                ("Wie wird die Bilanz berechnet?",
-                 "Der Wasserfall stellt den echten Netto-Vorteil des vorzeitigen Austritts dem regulären Ablauf der Kündigungsfrist gegenüber: + Netto-Prämie und + Fünftel-Hebel abzüglich entgangenem Netto-Gehalt, freiwilliger GKV in der Ruhenszeit, fehlenden RV-Punkten und optionaler ALG-1-Sperrzeit.")
+                ("Net Balance Breakdown",
+                 "Compares immediate Sprinter exit against serving the full notice period: + Net Sprinter Bonus and + One-Fifth Rule leverage, minus foregone net salary, voluntary GKV during the waiting period, lost statutory pension points, and optional ALG 1 suspension.")
             ]
         )
     case .alg1Rules:
         return StatutoryInfoContent(
-            title: "Sprinter: Ruhenszeit, Sperrzeit & Abfindungs-Anteil",
-            subtitle: "§§ 143a, 159 SGB III · Alter, Betriebszugehörigkeit & 9M ALG 1",
+            title: "Sprinter: Waiting Period, Suspension & Severance Share",
+            subtitle: "§§ 143a, 159 SGB III · Age, Tenure & 9M ALG 1",
             sections: [
-                ("1. Ruhenszeit (§ 143a SGB III)",
-                 "Greift bei vorzeitigem Austritt (Sprinter) mit Abfindung, wenn das Arbeitsverhältnis ohne Abfindung erst nach Ablauf der regulären Kündigungsfrist geendet hätte. Während der Ruhenszeit ruht der ALG-1-Anspruch (0 € ALG 1). Bei freiwilliger GKV/PKV fallen laufende Beiträge an (bei Pflicht-GKV greift i. d. R. der 1-Monats-Nachlauf nach § 19 Abs. 2 SGB V)."),
-                ("2. Sperrzeit (§ 159 SGB III) & Zusammenspiel",
-                 "Bei freiwilligem Ausscheiden ohne wichtigen Grund kann eine Sperrzeit von regelmäßig 12 Wochen (ca. 3 Monaten) eintreten.\n• Gleichzeitiger Ablauf: Läuft ab Austritt parallel innerhalb der Ruhenszeit ab.\n• Anspruchskürzung (z. B. 12M → 9M): Die gesamte ALG-1-Bezugsdauer verkürzt sich entsprechend."),
-                ("3. Abfindungs-Anteil nach Alter & Jahren im Job",
-                 "Je nach Lebensalter und Dauer der Betriebszugehörigkeit wird im Modell ein bestimmter Anteil angesetzt:\n• < 5 Jahre: < 50 J. ~50 % · 50–54 J. ~60 % · 55+ J. ~70 %\n• 5–14 Jahre: < 50 J. ~65 % · 50–54 J. ~75 % · 55+ J. ~85 %\n• 15+ Jahre: < 50 J. ~80 % · 50–54 J. ~90 % · 55+ J. 100 %"),
-                ("Hinweis (§ 2 StBerG)",
-                 "Unverbindliche Orientierungstabelle und Modellrechnung (keine Rechts- oder Steuerberatung).")
+                ("1. Waiting Period (Ruhenszeit, § 143a SGB III)",
+                 "Applies when exiting early with severance before the regular notice period would have ended. During Ruhenszeit, ALG 1 is paused (0 €) to prevent double compensation alongside the fictional notice period."),
+                ("2. Suspension Period (Sperrzeit, § 159 SGB III)",
+                 "Voluntary resignation or a termination agreement without important cause can trigger a 12-week (~3-month) suspension.\n• Concurrent timing: Sperrzeit runs concurrently from exit within a longer Ruhenszeit rather than stacking on top.\n• Entitlement reduction (e.g. 12M → 9M): Total ALG 1 benefit duration is reduced by the suspension period."),
+                ("3. Disclaimer (§ 2 StBerG)",
+                 "Non-binding simulation. Binding terms depend on your termination agreement and the official Federal Employment Agency (Agentur für Arbeit) notice.")
             ]
         )
     case .reichweiteOverview:
         return StatutoryInfoContent(
-            title: "Reichweite (Überleben ohne Job)",
-            subtitle: "Standard (Frist) vs. Sprinter (Sofort-Austritt)",
+            title: "Runway (Survival Without a Job)",
+            subtitle: "Standard (Notice Period) vs. Sprinter (Immediate Exit)",
             sections: [
-                ("Worum geht es hier?",
-                 "Zeigt, wie viele Monate Ihr liquides Netto-Kapital aus Abfindung, Gehalt und Steuererstattung Ihre monatlichen Lebenshaltungskosten deckt."),
-                ("Startkapital & Day-0 Abfluss",
-                 "Basis ist das Sofort-Netto 2027 abzüglich Rürup-Einzahlung, ggf. KV/PV-Vorauszahlung und Ihrem Einmal-Abfluss 2027 (Day-0). Vorausbezahlte KV-Monate werden in der Laufzeit automatisch auf 0 € gesetzt (keine Doppelzählung)."),
-                ("Die 3 Lebensphasen im Zeitstrahl",
-                 "• Frist / Ruhenszeit: Bei Standard läuft Ihr Gehalt weiter. Bei Sprinter überbrückt das Kapital die Ruhens-/Sperrzeit inkl. GKV.\n• ALG-1-Phase: Monatliche Entnahme = Ausgaben − ALG 1 Netto.\n• Privatier-Phase: Volle Ausgaben + GKV nach ALG 1 bis zur Erschöpfung."),
-                ("FA-Erstattung Okt. 2028 & Real-Zins",
-                 "Im Oktober 2028 fließt die Steuererstattung zu. Der Real-Zins p.a. (nach Steuer) verzinst oder entwertet monatlich das laufende Restguthaben.")
+                ("What This Tab Models",
+                 "Calculates how many months your liquid net capital from severance, salary, and tax refunds covers your living expenses — comparing Standard vs. Sprinter."),
+                ("Starting Cash & Day-0 Outflow",
+                 "Starts from 2027 Immediate Net minus Rürup, health-insurance prepayments, and any Day-0 one-time expense. Money spent on Day 0 earns no interest."),
+                ("The 3 Timeline Phases",
+                 "• Notice / Waiting Phase: Standard continues regular salary (optionally saving surplus); Sprinter bridges the waiting period.\n• ALG 1 Phase: Monthly cash burn = Expenses − Net ALG 1.\n• Privateer Phase: Full Expenses + Post-ALG 1 Health Insurance until depleted."),
+                ("Oct 2028 Tax Refund & Real Return",
+                 "Your income tax refund arrives in October 2028 (checked by the Oct 2028 Bridge milestone). Real Return p.a. (after tax) compounds or erodes the remaining monthly cash balance.")
             ]
         )
     case .reichweiteLogic:
         return StatutoryInfoContent(
-            title: "Reichweite: Abfindungs-Puffer & Mindestzeit-Logik",
-            subtitle: "Cash-Burn-Phasen, 3-Monats-Minimum & 9M ALG 1",
+            title: "Runway: Severance Buffer & Minimum Bridge Logic",
+            subtitle: "Cash-Burn Phases, 3-Month Minimum & ALG 1",
             sections: [
-                ("1. Day-0 Einmalabfluss",
-                 "Einmalabflüsse (Day-0, Rürup und ggf. KV/PV-Vorauszahlung) werden sofort zu Beginn abgezogen."),
-                ("2. Sprinter-/Sperrphase & Vergleich mit Kündigungsfrist",
-                 "Der verbleibende Netto-Puffer überbrückt die anfängliche Sprinter-/Sperrphase anhand Ihres monatlichen Netto-Vergleichsgehalts.\n• < 3 Monate Puffer: Minimum aus Puffer und 3-Monats-Sperrzeit.\n• > Kündigungsfrist: Der volle Überschuss bleibt im Konto-Cash und verlängert die spätere Reichweite."),
-                ("3. ALG-1-Phase & Privatier-Phase",
-                 "Nach der Startphase folgen die verbleibenden ALG-1-Monate (z. B. 9M nach Sperrzeit) und danach die reine Privatier-Phase (Ausgaben + GKV nach ALG 1) inkl. FA-Erstattung Okt. 2028 und Real-Zins."),
-                ("Hinweis (§ 2 StBerG)",
-                 "Unverbindliche Modellrechnung auf Basis der Rechengrößen 2027. Keine Steuer- oder Rechtsberatung.")
+                ("1. Day-0 One-Time Outflows",
+                 "Day-0 lump-sum outflows (debt payoff, Rürup, multi-year health insurance prepayment) are deducted upfront."),
+                ("2. Sprinter / Waiting Phase",
+                 "Remaining liquid buffer bridges the initial Sprinter/waiting phase against your monthly net comparison salary. Any surplus beyond the notice period stays in cash and extends later phases."),
+                ("3. ALG 1 & Privateer Phases",
+                 "After the initial phase, remaining ALG 1 months run at (Expenses − Net ALG 1), followed by (Expenses + Post-ALG 1 Health Insurance) — automatically set to 0 € during any prepaid health insurance months.")
             ]
         )
     case .jobSwitchOverview:
         return StatutoryInfoContent(
             title: "Job-Switch & Break-Even",
-            subtitle: "Vermögensvergleich bei Gehaltswechsel",
+            subtitle: "Cumulative Wealth Comparison on Salary Change",
             sections: [
-                ("Worum geht es hier?",
-                 "Beantwortet die Frage: „Wie lange bin ich finanziell im Plus, wenn ich die Abfindung mitnehme und in einen Job mit anderem Gehalt wechsle?“"),
-                ("Automatischer Abgleich mit Eingaben",
-                 "Ist unter Eingaben ein „Neuer Job 2027“ gewählt, werden Neues Jahresbrutto (× 12) und die Pause bis Neustart automatisch übernommen. Bei „Kein Neu-Job“ können Sie hier frei beliebige Angebote ab 2028 testen."),
-                ("Break-Even-Punkt (0 € Schwelle)",
-                 "Solange die Kurve über 0 € bleibt, überwiegt der Abfindungs-Vorsprung. Der Break-Even (Jahre + Monat/Jahr) zeigt, ab wann das höhere alte Gehalt den Vorsprung aufgeholt hat.")
+                ("What This Tab Answers",
+                 "\"How long do I remain financially ahead if I take the severance package and switch to a job with a different salary?\""),
+                ("1-Way Sync From Inputs",
+                 "If you selected a New Job in 2027 on the Inputs tab, New Annual Gross (Monthly × 12) and Pause Before Restart sync automatically. Select No New Job in 2027 to enter post-2027 job offers freely here."),
+                ("Break-Even Point (0 € Threshold)",
+                 "As long as the curve stays above 0 €, your severance head start outweighs a lower new salary. Break-Even shows the exact year and month when cumulative earnings equalize.")
             ]
         )
     case .solverModes:
         return StatutoryInfoContent(
-            title: "Optimierungs-Modi",
-            subtitle: "Manuell, Liquidität, Optimal-Netto & Altersvorsorge",
+            title: "Optimization Modes",
+            subtitle: "Manual, Liquidity, Optimal Net & Retirement",
             sections: [
-                ("Modi im Überblick",
-                 "Wählt eine Zielgewichtung für bAV (§ 3 Nr. 63), Rürup (§ 10), DRV V0210 und PV-IAB (§ 7g) oder erlaubt die freie manuelle Einstellung. Die KV/PV-Vorauszahlung (Hebel 5) bleibt stets separat steuerbar.")
+                ("Mode Overview",
+                 "Selects preset allocations across bAV (§ 3 Nr. 63), Rürup (§ 10), DRV V0210, and PV-IAB (§ 7g), or allows full manual control.")
             ]
         )
     case .bav63:
         return StatutoryInfoContent(
-            title: "Betriebliche Altersversorgung (§ 3 Nr. 63 EStG)",
-            subtitle: "Steuerbegünstigte Vervielfältigungsregelung",
+            title: "Occupational Pension Conversion (§ 3 Nr. 63 EStG)",
+            subtitle: "Tax-Free Severance Multiplier Rule",
             sections: [
-                ("Wirkung",
-                 "Reduziert das steuerpflichtige Abfindungsbrutto im Rahmen der gesetzlichen Höchstgrenze (2027: max. 50.976 € bei 10 Dienstjahren) und senkt sofort den Lohnsteuerabzug.")
+                ("Tax Impact",
+                 "Reduces taxable severance gross up to the statutory cap (2027 max: 50,976 € with 10+ years of service), immediately lowering employer payroll withholding.")
             ]
         )
     case .ruerup10:
         return StatutoryInfoContent(
-            title: "Rürup / Basisrente (§ 10 Abs. 3 EStG)",
-            subtitle: "Sonderausgabenabzug & Kapitalbindung",
+            title: "Rürup / Basic Pension (§ 10 Abs. 3 EStG)",
+            subtitle: "Special Expense Deduction & Lifelong Lock-Up",
             sections: [
-                ("Wirkung & Bindung",
-                 "Senkt das zu versteuernde Einkommen bis zum Höchstbetrag (abzüglich RV-Beiträge). Das eingezahlte Kapital ist lebenslang als Rente gebunden.")
+                ("Tax Relief & Capital Lock-Up",
+                 "Reduces taxable base income up to the statutory cap (minus statutory pension contributions). Contributed capital is permanently locked into a lifelong annuity.")
             ]
         )
     case .drvV0210:
         return StatutoryInfoContent(
-            title: "DRV-Ausgleichszahlung (V0210)",
-            subtitle: "§ 187a SGB VI · Rentenabschläge ab Alter 50 ausgleichen",
+            title: "Statutory Pension Buyback (DRV Form V0210)",
+            subtitle: "§ 187a SGB VI · Offset Early-Retirement Penalties From Age 50",
             sections: [
-                ("Steuerliche Wirkung",
-                 "Direktzahlung durch den Arbeitgeber ist zu 50 % steuerfrei (§ 3 Nr. 28 EStG); die anderen 50 % unterliegen der Fünftelregelung."),
-                ("Formular V0210 & Reform-Hinweis",
-                 "Erfordert mindestens 35 Versicherungsjahre bis zum Rentenstart. Verbindlich ist ausschließlich die schriftliche Auskunft der Deutschen Rentenversicherung (Antrag V0210).")
+                ("Tax Treatment",
+                 "Direct employer payment into DRV is 50% tax-free (§ 3 Nr. 28 EStG); the remaining 50% is taxed under the § 34 one-fifth rule."),
+                ("Form V0210 & Eligibility",
+                 "Requires at least 35 insurance years by retirement. Only the official written DRV calculation notice (V0210) is binding.")
             ]
         )
     case .pvIab7g:
         return StatutoryInfoContent(
-            title: "Investitionsabzugsbetrag (§ 7g EStG)",
-            subtitle: "50 % Abzug auf geplante Anschaffungen (z. B. PV)",
+            title: "Investment Deduction Amount (§ 7g EStG)",
+            subtitle: "50% Deduction on Planned Business/Solar Assets",
             sections: [
-                ("Wirkung",
-                 "Mindert das zu versteuernde Einkommen 2027 um bis zu 50 % der geplanten Anschaffungskosten ohne sofortigen Cash-Abfluss im Jahr 2027 (3-Jahres-Investitionsfrist beachten).")
+                ("Tax Impact",
+                 "Reduces 2027 taxable base income by up to 50% of planned acquisition costs with 0 € cash outflow in 2027 (observe the 3-year investment deadline).")
             ]
         )
-    case .kvPrepay10:
+    case .kvPrepayment10:
         return StatutoryInfoContent(
-            title: "KV/PV-Vorauszahlung (bis 3 Jahre)",
-            subtitle: "§ 10 Abs. 1 Nr. 3 Satz 5 EStG · GKV Pflicht, Freiwillig & PKV",
+            title: "Health & Care Insurance Prepayment (§ 10 Abs. 1 Nr. 3 S. 5 EStG)",
+            subtitle: "Up to 3 Years Advance Payment · Mandatory vs. Voluntary vs. PKV",
             sections: [
-                ("Wer darf vorauszahlen?",
-                 "• GKV Pflichtversichert: Während des laufenden Arbeitsverhältnisses nicht möglich (Abzug über Lohnabrechnung). Erst nach Austritt bei Wechsel in die freiwillige GKV (Selbstzahler / Privatier) nutzbar.\n• GKV Freiwillig (Selbstzahler): Bis zum 3-Fachen des Jahresbeitrags möglich (vorher schriftlich mit der Kasse klären). Absetzbar: 96 % (mit Krankengeld) + 100 % PV. Gesetzlich 0 % Skonto.\n• Privat (PKV): Bis zum 3-Fachen des Jahresbeitrags möglich. Absetzbar: ca. 80 % Basisabsicherung + 100 % Pflegepflichtversicherung. Viele PKV-Gesellschaften gewähren 0,5 % – 4 % Vorauszahlungs-Skonto (häufig ~3 %)."),
-                ("Zahlungsfrist & Zusatzeffekt",
-                 "Zahlungseingang muss vor dem 22.12.2027 liegen (10-Tage-Regel § 11 EStG; Kassen/PKV verlangen oft Frist bis 15.12.). In den vorausbezahlten Jahren (2028–2030) wird zudem der jährliche Topf für sonstige Vorsorgeaufwendungen (1.900 € / 2.800 €, z. B. BU, Haftpflicht) wieder frei."),
-                ("Was passiert bei einem neuen Job später?",
-                 "• Landung in GKV Pflicht (unter JAEG): Selbstzahler-Status endet (bei PKV greift Sonderkündigungsrecht). Nicht verbrauchte Monate werden erstattet (PKV-Skonto anteilig korrigiert). Die Erstattung zählt im Rückzahlungsjahr als steuerpflichtiger Erstattungsüberhang (§ 10 Abs. 4b S. 3 EStG) — Sie zahlen dann aber nur Ihren normalen Steuersatz statt des hohen 2027-Abfindungshebels.\n• Landung in GKV Freiwillig / PKV (über JAEG): Selbstzahler bleiben! Der neue Arbeitgeber zahlt Ihnen den steuerfreien 50-%-AG-Zuschuss monatlich direkt aufs Konto. Steuerlich entsteht ein Erstattungsüberhang zum normalen Tarif — die Steuersatz-Arbitrage gegen 2027 (plus ggf. 3 % PKV-Skonto) bleibt Ihr Vorteil."),
-                ("Kein Altersvorsorge-Lockup",
-                 "Im Gegensatz zu Rürup oder bAV binden Sie kein Kapital bis zur Rente — Sie ziehen laufende Krankenversicherungs-Ausgaben der nächsten 1–3 Jahre vor. In Reichweite werden die vorausbezahlten Monate automatisch auf 0 € gesetzt.")
+                ("1. Eligibility by Insurance Status",
+                 "• Mandatory Statutory (Pflicht-GKV): Not possible while employed in mandatory GKV (deducted strictly via employer payroll). Becomes usable after exit once insured as a voluntary self-payer (Selbstzahler).\n• Voluntary Statutory (Freiwillig GKV): Possible as a self-payer for up to 3 years in advance if approved by your Krankenkasse. 96% of health insurance (with sick-pay) + 100% nursing care insurance are deductible. 0% prepayment discount (statutory funds cannot grant discounts).\n• Private Health Insurance (PKV): Possible at most PKV insurers for 1–3 years. ~80% base coverage + 100% care insurance are deductible. Many PKV insurers grant a prepayment discount (Skonto) of ~0.5%–4% (typically ~3%)."),
+                ("2. Payment Deadline & Secondary Bonus",
+                 "Payment must clear before December 22, 2027 (otherwise the § 11 EStG 10-day rule shifts the deduction to 2028; insurers often set Dec 15 cutoffs). In prepaid years (2028–2030), 0 € ongoing KV frees up your annual 1,900 € / 2,800 € bucket for other insurances (disability, liability)."),
+                ("3. What Happens If You Start a New Job Later (2028–2030)?",
+                 "• New Job in Mandatory GKV (salary below JAEG): Your self-payer status ends (PKV has a statutory special termination right upon mandatory GKV entry). The insurer refunds unused prepaid months (PKV reverses the discount on cancelled years). The refund is reported electronically and taxed as a reimbursement surplus (Erstattungsüberhang, § 10 Abs. 4b EStG) at your regular tax rate in the refund year — you still keep the rate arbitrage between your high 2027 § 34 severance year and a regular year.\n• New Job in Voluntary GKV or PKV (salary above JAEG): Stay a self-payer (Selbstzahler) rather than switching to employer-remitted payment. Your new employer pays its tax-free 50% employer subsidy directly to your bank account each month, replenishing your cash while the subsidy is reconciled as Erstattungsüberhang.")
             ]
         )
     case .postAlg1Gkv:
         return StatutoryInfoContent(
-            title: "Krankenversicherung nach ALG 1",
-            subtitle: "Mindestbeitrag, Familienversicherung oder individuell",
+            title: "Health Insurance After ALG 1",
+            subtitle: "Minimum Rate, Family Coverage or Custom",
             sections: [
-                ("Monatliche Kosten",
-                 "Nach Ende des ALG-1-Bezugs fallen laufende Kranken- und Pflegeversicherungsbeiträge an, sofern keine Familienversicherung greift.")
+                ("Monthly Cost",
+                 "Once ALG 1 ends, ongoing health and care insurance contributions apply unless covered under family insurance (Familienversicherung).")
             ]
         )
     case .realReturnInflation:
         return StatutoryInfoContent(
-            title: "Real-Zins p.a. (nach Steuer)",
-            subtitle: "Netto-Rendite nach Abgeltungsteuer minus Inflation",
+            title: "Real Return p.a. (After Tax)",
+            subtitle: "Net Return After Capital Gains Tax Minus Inflation",
             sections: [
-                ("Was bedeutet der Wert?",
-                 "Der Real-Zins ist Ihre jährliche Rendite nach Abgeltungsteuer (26,375 % inkl. Soli) abzüglich der Inflation. Er wirkt monatlich nur auf Ihr verbleibendes Restguthaben (nach Day-0-Abfluss). Da Ihre Monatsausgaben in heutiger Kaufkraft konstant gehalten werden, bildet dieser einzelne Wert Zins, Steuer und Inflation ohne Doppelzählung ab."),
-                ("Praxis-Beispiele (Deutschland)",
-                 "• Tagesgeld / Geldmarkt (3,0 % Brutto): ~2,2 % nach Steuer − 2,0 % Inflation ≈ +0,2 % Real-Zins\n• Aktien-ETF (6,5 % Brutto, 30 % Teilfreistellung): ~5,3 % nach Steuer − 2,0 % Inflation ≈ +3,3 % Real-Zins\n• Girokonto (0,0 % Zins): 0,0 % − 2,0 % Inflation = −2,0 % Real-Zins"),
-                ("Wirkung auf die Reichweite",
-                 "Positive Werte (+) verlängern Ihre Reichweite; negative Werte (−) verkürzen sie. Der kumulierte reale Euro-Effekt erscheint direkt unter MEILENSTEINE.")
+                ("How It Works",
+                 "Real Return equals your annual return after German capital gains tax (26.375% Abgeltungsteuer incl. Soli) minus inflation. It compounds monthly only on your remaining liquid cash balance after Day-0 outflows. Because monthly expenses stay constant in today's purchasing power, this single rate models interest, tax, and inflation without double-counting."),
+                ("Practical German Benchmarks",
+                 "• High-Yield Savings / Money Market (3.0% gross): ~2.2% after tax − 2.0% inflation ≈ +0.2% Real Return\n• Global Equity ETF (6.5% gross, 30% partial exemption): ~5.3% after tax − 2.0% inflation ≈ +3.3% Real Return\n• Checking Account (0.0% interest): 0.0% − 2.0% inflation = −2.0% Real Return")
             ]
         )
     case .liquidityTimeline:
         return StatutoryInfoContent(
-            title: "Liquiditäts-Zeitstrahl 2027 / 2028",
-            subtitle: "Sofort-Netto 2027, Einkommen 2027 & FA-Erstattung 2028",
+            title: "2027 / 2028 Cash Liquidity Timeline",
+            subtitle: "2027 Immediate Net, 2027 Salary & Oct 2028 Tax Refund",
             sections: [
-                ("Zeitlicher Ablauf",
-                 "Trennt den unmittelbaren Netto-Zufluss 2027 von der Einkommensteuerveranlagung (Erstattung/Nachzahlung) im Folgejahr.")
+                ("Cash Timing",
+                 "Separates immediate 2027 net cash inflow from your final income tax settlement in 2028.")
             ]
         )
     case .vorsorgeKapital:
         return StatutoryInfoContent(
-            title: "Vorsorge-Kapital (Zukunft)",
-            subtitle: "Gebundenes Brutto-Kapital in bAV, Rürup & DRV",
+            title: "Retirement Capital (Future)",
+            subtitle: "Locked Gross Capital in bAV, Rürup & DRV",
             sections: [
-                ("Trennung von Bar-Liquidität",
-                 "Umwandlungen in bAV, Rürup oder DRV erhöhen Ihr Altersvorsorge-Vermögen brutto für netto, stehen aber nicht als freies Konto-Cash für die kurzfristige Reichweite zur Verfügung.")
+                ("Separated From Liquid Cash",
+                 "Allocations to bAV, Rürup, or DRV build long-term retirement assets gross-for-net but are not available as liquid cash for near-term runway.")
             ]
         )
     }
@@ -301,7 +293,7 @@ struct InfoIconButton: View {
                 .foregroundStyle(.blue)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Weitere Informationen")
+        .accessibilityLabel("More Information")
     }
 }
 
@@ -331,7 +323,7 @@ struct StatutoryInfoSheetView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Fertig") { dismiss() }
+                    Button("Done") { dismiss() }
                 }
             }
         }
