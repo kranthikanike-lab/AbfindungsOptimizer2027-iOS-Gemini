@@ -711,7 +711,7 @@ final class TaxEngineHost {
 
         let totalOwnGross = altAgGross + neuJobGross
         let emp = employeeSocialAndZve(gross: totalOwnGross, kinderZahl: inp.kinderZahl, extraWk: inp.extraWerbungskosten)
-        let partner = inp.isSplitting ? employeeSocialAndZve(gross: inp.partnerGehalt2027, kinderZahl: inp.kinderZahl) : (0, 0, 0, 0)
+        let partner = inp.isSplitting ? employeeSocialAndZve(gross: inp.partnerGehalt2027, kinderZahl: inp.kinderZahl) : (rvAn: 0.0, rvCombined: 0.0, kvPvAn: 0.0, zve: 0.0)
 
         let ownBase = emp.zve - ruhensGkv
         let rawBase = ownBase + partner.zve
