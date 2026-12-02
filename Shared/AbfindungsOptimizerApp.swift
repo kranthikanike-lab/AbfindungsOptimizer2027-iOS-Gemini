@@ -58,7 +58,7 @@ struct AbfindungsOptimizerApp: App {
             }
         }
     }
-}
+
 
 // MARK: - Haptics & Adaptive Severance Curve
 
