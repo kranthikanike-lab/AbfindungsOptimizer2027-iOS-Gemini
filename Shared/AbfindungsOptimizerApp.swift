@@ -8,7 +8,7 @@ enum AppConfig {
     /// Set to `false` for Free v1.0 App Store submission (Tax, Runway, Switch show full-color bilingual Guide tabs).
     /// Set to `true` for full Pro TestFlight testing (all 5 interactive tabs, movable 5-lever stack, Option A chart, 5-lever Auto-Solver).
     static let enableProModules: Bool = true
-    static let appVersion: String = "v27.3.0"
+    static let appVersion: String = "v27.3.1"
 }
 
 // MARK: - App Entry Point
@@ -17,7 +17,7 @@ enum AppConfig {
 struct AbfindungsOptimizerApp: App {
     @StateObject private var engine = TaxEngineHost()
     @ObservedObject private var loc = LocalizationManager.shared
-    @AppStorage("has_accepted_disclaimer_v1") private var hasAcceptedDisclaimer: Bool = false
+    @AppStorage("has_accepted_disclaimer_v2") private var hasAcceptedDisclaimer: Bool = false
 
     var body: some Scene {
         WindowGroup {
@@ -175,6 +175,16 @@ enum TaxLeverKind: String, CaseIterable, Identifiable, Codable, Hashable {
         }
     }
 
+    var baseColor: Color {
+        switch self {
+        case .bav: return .blue
+        case .ruerup: return .indigo
+        case .drv: return .teal
+        case .pvIab: return .green
+        case .kvPrepay: return .mint
+        }
+    }
+
     var infoTopic: StatutoryTopic {
         switch self {
         case .bav: return .bav63
@@ -260,6 +270,14 @@ enum ChartStrategyFilter: String, CaseIterable, Identifiable {
     case standard = "Standard"
     case sprinter = "Sprinter"
     var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .both: return L("Beide", "Both")
+        case .standard: return "Standard"
+        case .sprinter: return "Sprinter"
+        }
+    }
 }
 
 struct PDFExportOptions {
@@ -298,6 +316,8 @@ struct SimulationInput: Codable, Equatable {
     var taxOptimizationEnabled: Bool = false
     var solverMode: SolverMode = .manual
     var leverOrder: [TaxLeverKind] = [.bav, .ruerup, .drv, .pvIab, .kvPrepay]
+    var bavServiceYears: Int = 10
+    var bavAlreadyUsed2027: Double = 0
     var bavAmount: Double = 0
     var drvV0210Amount: Double = 0
     var ruerupAmount: Double = 0
@@ -365,14 +385,23 @@ struct LeverTaxSavingBar: Identifiable {
     let id: TaxLeverKind
     let lever: TaxLeverKind
     let spendEur: Double
-    let upfront2027Eur: Double
-    let refund2028Eur: Double
+    /// Tax savings achievable in a normal 12-month nominal salary year (without severance).
+    let normalYearTaxSaved: Double
+    /// Actual final tax savings achieved in the 2027 severance year (§ 34 Fünftelregelung).
+    let totalSeveranceYearSaved: Double
+    /// Optional PKV prepayment discount (Skonto).
     let skontoEur: Double
 
-    var totalTaxSaved: Double { upfront2027Eur + refund2028Eur }
+    /// Muted left portion of the bar: normal-year baseline (capped at actual severance-year saving if smaller).
+    var mutedBaselineBarEur: Double { min(max(0, normalYearTaxSaved), max(0, totalSeveranceYearSaved)) }
+    /// Bright right accent of the bar: extra tax savings unlocked solely by the severance year / § 34 Fünftelregelung.
+    var brightSeveranceExtraEur: Double { max(0, totalSeveranceYearSaved - normalYearTaxSaved) }
+    /// Signed delta vs. a normal year (negative if e.g. small bAV saves less in a low-tax severance year due to secondary 1/5 effect).
+    var extraDeltaVsNormal: Double { totalSeveranceYearSaved - normalYearTaxSaved }
+
     var effectiveReturnPct: Double {
         guard spendEur > 1 else { return 0 }
-        return (totalTaxSaved + skontoEur) / spendEur * 100.0
+        return (totalSeveranceYearSaved + skontoEur) / spendEur * 100.0
     }
 }
 
@@ -513,6 +542,15 @@ final class TaxEngineHost: ObservableObject {
     private let bbgRvYear: Double = 106_200
     private let bbgKvYear: Double = 76_500
     let bavMaxTotal: Double = 50_976
+    let bavRegularCap2027: Double = 8_496     // 8% of BBG-RV 106,200 € (§ 3 Nr. 63 S. 1)
+    let bavPerServiceYear2027: Double = 4_248 // 4% of BBG-RV 106,200 € (§ 3 Nr. 63 S. 3, max 10 yrs)
+
+    var effectiveBavMaxCap: Double {
+        let years = min(10, max(0, input.bavServiceYears))
+        let vervielfaeltigung = Double(years) * bavPerServiceYear2027
+        let restRegular = max(0, bavRegularCap2027 - max(0, input.bavAlreadyUsed2027))
+        return min(bavMaxTotal, vervielfaeltigung + restRegular)
+    }
     private let ruerupMaxSingle: Double = 32_308
     let pvIabMaxPurchase: Double = 400_000
     private let kfbPerChild2027: Double = 10_056
@@ -554,6 +592,10 @@ final class TaxEngineHost: ObservableObject {
         }
         if input.churchRate == 0 {
             input.churchTaxPartialRemission = false
+        }
+        let maxCap = effectiveBavMaxCap
+        if input.bavAmount > maxCap {
+            input.bavAmount = maxCap
         }
     }
 
@@ -615,6 +657,24 @@ final class TaxEngineHost: ObservableObject {
             next.taxOptimizationEnabled = true
             next.pvIabPurchase = min(pvIabMaxPurchase, (result.iabSweetSpotPurchase / 1_000.0).rounded() * 1_000.0)
         }
+    }
+
+    func applyBavExactCap(serviceYears: Int, alreadyUsed2027: Double, applyToSlider: Bool) {
+        triggerLightHaptic()
+        let yrs = min(30, max(0, serviceYears))
+        let used = min(bavRegularCap2027, max(0, alreadyUsed2027))
+        let exactCap = min(bavMaxTotal, Double(min(10, yrs)) * bavPerServiceYear2027 + max(0, bavRegularCap2027 - used))
+        var next = input
+        next.bavServiceYears = yrs
+        next.bavAlreadyUsed2027 = used
+        if applyToSlider {
+            next.taxOptimizationEnabled = true
+            next.solverMode = .manual
+            next.bavAmount = min(exactCap, result.effectiveAbfindung)
+        } else {
+            next.bavAmount = min(next.bavAmount, exactCap)
+        }
+        input = next
     }
 
     func applyDrvCalculatedAmount(_ amount: Double) {
@@ -985,7 +1045,7 @@ final class TaxEngineHost: ObservableObject {
         if AppConfig.enableProModules && input.taxOptimizationEnabled {
             switch input.solverMode {
             case .manual:
-                effBav = min(input.bavAmount, min(bavMaxTotal, effectiveAbf))
+                effBav = min(input.bavAmount, min(effectiveBavMaxCap, effectiveAbf))
                 effDrv = min(input.drvV0210Amount, max(0, effectiveAbf - effBav))
                 effRuerup = min(input.ruerupAmount, ruerupCap)
                 effPv = min(input.pvIabPurchase, pvIabMaxPurchase)
@@ -1007,7 +1067,7 @@ final class TaxEngineHost: ObservableObject {
                 }
 
             case .optimal:
-                effBav = min(bavMaxTotal, effectiveAbf)
+                effBav = min(effectiveBavMaxCap, effectiveAbf)
                 effDrv = 0
                 var remZve = max(0, rawBaseBeforeLevers)
                 if kvEligible {
@@ -1019,7 +1079,7 @@ final class TaxEngineHost: ObservableObject {
                 effPv = min(pvIabMaxPurchase, remZve * 2.0)
 
             case .retirement:
-                effBav = min(bavMaxTotal, effectiveAbf)
+                effBav = min(effectiveBavMaxCap, effectiveAbf)
                 effDrv = min(30_000, max(0, effectiveAbf - effBav))
                 var remZve = max(0, rawBaseBeforeLevers)
                 if kvEligible && remZve > 0 {
@@ -1036,7 +1096,7 @@ final class TaxEngineHost: ObservableObject {
                 for lever in input.leverOrder {
                     switch lever {
                     case .bav:
-                        let alloc = min(bavMaxTotal, remAbf)
+                        let alloc = min(effectiveBavMaxCap, remAbf)
                         effBav = alloc
                         remAbf = max(0, remAbf - alloc)
                     case .drv:
@@ -1163,7 +1223,7 @@ final class TaxEngineHost: ObservableObject {
         r.bavSavings = bavSav
         r.bavSavingsPct = effBav > 0 ? (bavSav / effBav) * 100.0 : 0
 
-        let maxBavCap = min(bavMaxTotal, effectiveAbf)
+        let maxBavCap = min(effectiveBavMaxCap, effectiveAbf)
         let upfrontAtMaxBav = calcUpfrontPayrollTax(
             agFiktiv: r.effectiveAgFiktiv,
             taxableAbfindung: max(0, effectiveAbf - maxBavCap),
@@ -1302,16 +1362,6 @@ final class TaxEngineHost: ObservableObject {
     ) -> [LeverTaxSavingBar] {
         var bars: [LeverTaxSavingBar] = []
 
-        func upfrontTaxFor(_ taxableAbf: Double) -> Double {
-            calcUpfrontPayrollTax(
-                agFiktiv: agFiktiv,
-                taxableAbfindung: taxableAbf,
-                useSplittingPayroll: useSplittingForPayroll,
-                churchRate: input.churchRate,
-                kinderZahl: input.kinderZahl
-            )
-        }
-
         func finalTaxFor(baseZve: Double, taxableAbf: Double) -> Double {
             calcTotalTaxWithKinder(
                 rawBaseZve: baseZve,
@@ -1324,62 +1374,160 @@ final class TaxEngineHost: ObservableObject {
             ).totalTax
         }
 
+        // Normal-year baseline (no severance): nominal 12-month salary + partner salary if Splitting
+        let nominalOwnGross = input.altesMonatsgehalt * 12.0
+        let nominalOwnEmp = employeeSocialAndZve(gross: nominalOwnGross, kinderZahl: input.kinderZahl)
+        let nominalPartnerZve: Double = (input.isSplitting && input.partnerGehalt2027 > 0)
+            ? employeeSocialAndZve(gross: input.partnerGehalt2027, kinderZahl: input.kinderZahl).zve
+            : 0
+        let normalBaseZveStart = max(0, nominalOwnEmp.zve - max(0, input.extraWerbungskosten2027) + nominalPartnerZve)
+
+        // Normal-year statutory caps without severance
+        let normalBavCap = max(0, bavRegularCap2027 - max(0, input.bavAlreadyUsed2027)) // 8% BBG-RV (§ 3 Nr. 63 S. 1)
+        let nominalOwnRv = min(nominalOwnGross, bbgRvYear) * 0.186
+        let nominalPartnerRv = input.isSplitting ? min(input.partnerGehalt2027, bbgRvYear) * 0.186 : 0
+        let normalRuerupLimit = input.isSplitting ? ruerupMaxSingle * 2.0 : ruerupMaxSingle
+        var normalRuerupCapLeft = max(0, normalRuerupLimit - nominalOwnRv - nominalPartnerRv)
+
+        func normalYearTaxFor(zve: Double) -> Double {
+            calcTotalTaxWithKinder(
+                rawBaseZve: max(0, zve),
+                abfindung: 0,
+                progressionIncome: 0,
+                isSplitting: input.isSplitting,
+                churchRate: input.churchRate,
+                churchRemission50: false,
+                kinderZahl: input.kinderZahl
+            ).totalTax
+        }
+
         var curTaxableAbf = effectiveAbf
         var curBaseZve = rawBaseBeforeLevers
-        var curUpfront = upfrontTaxFor(curTaxableAbf)
         var curFinal = finalTaxFor(baseZve: curBaseZve, taxableAbf: curTaxableAbf)
+
+        var curNormalZve = normalBaseZveStart
+        var curNormalTax = normalYearTaxFor(zve: curNormalZve)
 
         for lever in input.leverOrder {
             switch lever {
             case .bav where effBav > 0:
+                // Actual final § 34 tax saving (captures secondary 1/5 reduction honestly)
                 let nextAbf = max(0, curTaxableAbf - effBav)
-                let nextUpfront = upfrontTaxFor(nextAbf)
                 let nextFinal = finalTaxFor(baseZve: curBaseZve, taxableAbf: nextAbf)
-                let totalSaved = max(0, curFinal - nextFinal)
-                let upfrontSaved = max(0, curUpfront - nextUpfront)
-                let blue = min(totalSaved, upfrontSaved)
-                let green = max(0, totalSaved - blue)
-                bars.append(LeverTaxSavingBar(id: .bav, lever: .bav, spendEur: effBav, upfront2027Eur: blue, refund2028Eur: green, skontoEur: 0))
-                curTaxableAbf = nextAbf
-                curUpfront = nextUpfront
-                curFinal = nextFinal
+                let sevSaved = max(0, curFinal - nextFinal)
 
-            case .drv where effDrv > 0:
-                let nextAbf = max(0, curTaxableAbf - effDrv * 0.5)
-                let nextUpfront = upfrontTaxFor(nextAbf)
-                let nextFinal = finalTaxFor(baseZve: curBaseZve, taxableAbf: nextAbf)
-                let totalSaved = max(0, curFinal - nextFinal)
-                let upfrontSaved = max(0, curUpfront - nextUpfront)
-                let blue = min(totalSaved, upfrontSaved * 0.5)
-                let green = max(0, totalSaved - blue)
-                bars.append(LeverTaxSavingBar(id: .drv, lever: .drv, spendEur: effDrv, upfront2027Eur: blue, refund2028Eur: green, skontoEur: 0))
-                curTaxableAbf = nextAbf
-                curUpfront = nextUpfront
-                curFinal = nextFinal
+                // Normal-year possible saving (capped at 8% BBG-RV minus already used)
+                let normalBavAmt = min(effBav, normalBavCap)
+                let nextNormZve = max(0, curNormalZve - normalBavAmt)
+                let nextNormTax = normalYearTaxFor(zve: nextNormZve)
+                let normSaved = max(0, curNormalTax - nextNormTax)
 
-            case .kvPrepay where kvPrep.deductibleAmount > 0:
-                let nextBase = curBaseZve - kvPrep.deductibleAmount
-                let nextFinal = finalTaxFor(baseZve: nextBase, taxableAbf: curTaxableAbf)
-                let refundSaved = max(0, curFinal - nextFinal)
-                bars.append(LeverTaxSavingBar(id: .kvPrepay, lever: .kvPrepay, spendEur: kvPrep.cashOut2027, upfront2027Eur: 0, refund2028Eur: refundSaved, skontoEur: kvPrep.discountEur))
-                curBaseZve = nextBase
+                bars.append(LeverTaxSavingBar(
+                    id: .bav,
+                    lever: .bav,
+                    spendEur: effBav,
+                    normalYearTaxSaved: normSaved,
+                    totalSeveranceYearSaved: sevSaved,
+                    skontoEur: 0
+                ))
+                curTaxableAbf = nextAbf
                 curFinal = nextFinal
+                curNormalZve = nextNormZve
+                curNormalTax = nextNormTax
 
             case .ruerup where effRuerup > 0:
                 let nextBase = curBaseZve - effRuerup
                 let nextFinal = finalTaxFor(baseZve: nextBase, taxableAbf: curTaxableAbf)
-                let refundSaved = max(0, curFinal - nextFinal)
-                bars.append(LeverTaxSavingBar(id: .ruerup, lever: .ruerup, spendEur: effRuerup, upfront2027Eur: 0, refund2028Eur: refundSaved, skontoEur: 0))
+                let sevSaved = max(0, curFinal - nextFinal)
+
+                let normalRuerupAmt = min(effRuerup, normalRuerupCapLeft)
+                normalRuerupCapLeft = max(0, normalRuerupCapLeft - normalRuerupAmt)
+                let nextNormZve = max(0, curNormalZve - normalRuerupAmt)
+                let nextNormTax = normalYearTaxFor(zve: nextNormZve)
+                let normSaved = max(0, curNormalTax - nextNormTax)
+
+                bars.append(LeverTaxSavingBar(
+                    id: .ruerup,
+                    lever: .ruerup,
+                    spendEur: effRuerup,
+                    normalYearTaxSaved: normSaved,
+                    totalSeveranceYearSaved: sevSaved,
+                    skontoEur: 0
+                ))
                 curBaseZve = nextBase
                 curFinal = nextFinal
+                curNormalZve = nextNormZve
+                curNormalTax = nextNormTax
+
+            case .drv where effDrv > 0:
+                let nextAbf = max(0, curTaxableAbf - effDrv * 0.5)
+                let nextFinal = finalTaxFor(baseZve: curBaseZve, taxableAbf: nextAbf)
+                let sevSaved = max(0, curFinal - nextFinal)
+
+                // Without severance, DRV V0210 has no 50% § 3 Nr. 28 exemption — it shares remaining normal Rürup cap
+                let normalDrvAmt = min(effDrv, normalRuerupCapLeft)
+                normalRuerupCapLeft = max(0, normalRuerupCapLeft - normalDrvAmt)
+                let nextNormZve = max(0, curNormalZve - normalDrvAmt)
+                let nextNormTax = normalYearTaxFor(zve: nextNormZve)
+                let normSaved = max(0, curNormalTax - nextNormTax)
+
+                bars.append(LeverTaxSavingBar(
+                    id: .drv,
+                    lever: .drv,
+                    spendEur: effDrv,
+                    normalYearTaxSaved: normSaved,
+                    totalSeveranceYearSaved: sevSaved,
+                    skontoEur: 0
+                ))
+                curTaxableAbf = nextAbf
+                curFinal = nextFinal
+                curNormalZve = nextNormZve
+                curNormalTax = nextNormTax
 
             case .pvIab where effPv > 0:
-                let nextBase = curBaseZve - effPv * 0.5
+                let iabDed = effPv * 0.5
+                let nextBase = curBaseZve - iabDed
                 let nextFinal = finalTaxFor(baseZve: nextBase, taxableAbf: curTaxableAbf)
-                let refundSaved = max(0, curFinal - nextFinal)
-                bars.append(LeverTaxSavingBar(id: .pvIab, lever: .pvIab, spendEur: effPv * 0.5, upfront2027Eur: 0, refund2028Eur: refundSaved, skontoEur: 0))
+                let sevSaved = max(0, curFinal - nextFinal)
+
+                let nextNormZve = max(0, curNormalZve - iabDed)
+                let nextNormTax = normalYearTaxFor(zve: nextNormZve)
+                let normSaved = max(0, curNormalTax - nextNormTax)
+
+                bars.append(LeverTaxSavingBar(
+                    id: .pvIab,
+                    lever: .pvIab,
+                    spendEur: iabDed,
+                    normalYearTaxSaved: normSaved,
+                    totalSeveranceYearSaved: sevSaved,
+                    skontoEur: 0
+                ))
                 curBaseZve = nextBase
                 curFinal = nextFinal
+                curNormalZve = nextNormZve
+                curNormalTax = nextNormTax
+
+            case .kvPrepay where kvPrep.deductibleAmount > 0:
+                let nextBase = curBaseZve - kvPrep.deductibleAmount
+                let nextFinal = finalTaxFor(baseZve: nextBase, taxableAbf: curTaxableAbf)
+                let sevSaved = max(0, curFinal - nextFinal)
+
+                let nextNormZve = max(0, curNormalZve - kvPrep.deductibleAmount)
+                let nextNormTax = normalYearTaxFor(zve: nextNormZve)
+                let normSaved = max(0, curNormalTax - nextNormTax)
+
+                bars.append(LeverTaxSavingBar(
+                    id: .kvPrepay,
+                    lever: .kvPrepay,
+                    spendEur: kvPrep.cashOut2027,
+                    normalYearTaxSaved: normSaved,
+                    totalSeveranceYearSaved: sevSaved,
+                    skontoEur: kvPrep.discountEur
+                ))
+                curBaseZve = nextBase
+                curFinal = nextFinal
+                curNormalZve = nextNormZve
+                curNormalTax = nextNormTax
 
             default:
                 break
@@ -1436,14 +1584,14 @@ final class TaxEngineHost: ObservableObject {
         let alg1Loss = input.includeAlg1Loss ? min(Double(input.fristMonate), 12.0 / 4.333) * monthlyAlg1Net() : 0
 
         var rawItems: [(String, Double)] = [
-            ("+ Net Bonus", nettoPraemie),
-            ("+ § 34 Leverage", fuenftelAdvantage),
-            ("− Net Salary", -lostNetSalary),
-            ("− Waiting GKV", -gkvCost),
-            ("− Pension Pts", -rvLoss)
+            (L("+ Netto-Prämie", "+ Net Bonus"), nettoPraemie),
+            (L("+ § 34 Hebel", "+ § 34 Leverage"), fuenftelAdvantage),
+            (L("− Netto-Gehalt", "− Net Salary"), -lostNetSalary),
+            (L("− GKV Ruhenszeit", "− Waiting GKV"), -gkvCost),
+            (L("− Rentenpunkte", "− Pension Pts"), -rvLoss)
         ]
         if input.includeAlg1Loss && alg1Loss > 0 {
-            rawItems.append(("− ALG 1 Suspension", -alg1Loss))
+            rawItems.append((L("− ALG-1 Sperrzeit", "− ALG 1 Suspension"), -alg1Loss))
         }
 
         var cursor = 0.0
@@ -1454,7 +1602,7 @@ final class TaxEngineHost: ObservableObject {
             cursor = next
         }
         r.sprinterNetGain = cursor
-        steps.append(WaterfallStep(label: "= Sprinter Balance", start: min(0, cursor), end: max(0, cursor), delta: cursor, runningTotal: cursor, isTotal: true))
+        steps.append(WaterfallStep(label: L("= Sprinter-Bilanz", "= Sprinter Balance"), start: min(0, cursor), end: max(0, cursor), delta: cursor, runningTotal: cursor, isTotal: true))
         r.waterfallSteps = steps
     }
 
@@ -2177,15 +2325,15 @@ struct SettingsAndPDFSheetView: View {
     private var activeTabGuide: (title: String, summary: String) {
         switch selectedTab {
         case 0:
-            return ("Inputs & § 32b Timeline", "Set severance gross (up to 1M € or tap to enter exact amount), salary, exit date, notice period, and additional exit expenses above 1,430 €. Gap months with ALG 1 feed into § 32b progression automatically.")
+            return (L("Eingaben & § 32b-Zeitstrahl", "Inputs & § 32b Timeline"), L("Erfassen Sie Abfindung (bis 1 Mio. € oder antippen für exakten Betrag), Gehalt, Austritt, Frist und Zusatz-Werbungskosten (> 1.430 €). ALG-1-Monate fließen automatisch in § 32b ein.", "Set severance gross (up to 1M € or tap to enter exact amount), salary, exit date, notice period, and additional exit expenses above 1,430 €. Gap months with ALG 1 feed into § 32b progression automatically."))
         case 1:
-            return ("Tax Levers (5 Levers)", "Configure bAV, Rürup, DRV V0210 (with Deficit Calculator), PV-IAB, and up to 3 years of Health/Care Insurance prepayments manually or via preset modes.")
+            return (L("Steuer-Hebel (5 Hebel)", "Tax Levers (5 Levers)"), L("Steuern Sie bAV (mit Exakt-Cap-Rechner), Rürup, DRV V0210 (mit Defizit-Rechner), PV-IAB und KV/PV-Vorauszahlung manuell oder per Auto-Solver.", "Configure bAV (with Exact Cap Calculator), Rürup, DRV V0210 (with Deficit Calculator), PV-IAB, and up to 3 years of Health/Care Insurance prepayments manually or via Auto-Solver."))
         case 2:
-            return ("Results 2027 / 2028", "Separates liquid Cash Net (2027 Immediate + Oct 2028 Refund) from locked retirement capital. Expand individual breakdown tables or tap Expand All.")
+            return (L("Ergebnis 2027 / 2028", "Results 2027 / 2028"), L("Trennt Bar-Netto (Sofort 2027 + Okt. 2028 FA) vom gebundenen Altersvorsorge-Kapital und zeigt die reale Abfindungs-Ersparnis gegenüber einem Normaljahr.", "Separates liquid Cash Net (2027 Immediate + Oct 2028 Refund) from locked retirement capital and shows true severance savings vs. a normal year."))
         case 3:
-            return ("Runway / Cash-Burn", "Simulates survival runway without a job including buffer logic, ALG 1, post-ALG 1 insurance (automatically 0 € during prepaid months), after-tax real return, and the Oct 2028 bridge.")
+            return (L("Reichweite / Cash-Burn", "Runway / Cash-Burn"), L("Simuliert Ihre Reichweite ohne Job inkl. Puffer-Logik, ALG 1, GKV nach ALG 1 (0 € in vorausbezahlten Monaten), Real-Rendite nach Steuern und Okt.-2028-Brücke.", "Simulates survival runway without a job including buffer logic, ALG 1, post-ALG 1 insurance (automatically 0 € during prepaid months), after-tax real return, and the Oct 2028 bridge."))
         default:
-            return ("Job-Switch & Break-Even", "Auto-syncs your 2027 new job salary and start gap from Inputs (or unlocks manual entry when no 2027 job is set) to compute exact multi-year break-even.")
+            return (L("Gehalts-Switch & Break-Even", "Job-Switch & Break-Even"), L("Synchronisiert Neu-Job 2027 und Pause automatisch aus Eingaben (oder frei einstellbar ohne Neu-Job 2027) für den mehrjährigen Break-Even-Vergleich.", "Auto-syncs your 2027 new job salary and start gap from Inputs (or unlocks manual entry when no 2027 job is set) to compute exact multi-year break-even."))
         }
     }
 
@@ -2234,49 +2382,49 @@ struct SettingsAndPDFSheetView: View {
                     }
                 }
 
-                Section("Appearance & 2027 Law") {
-                    Picker("Theme", selection: $themeMode) {
-                        Text("Dark").tag("dark")
-                        Text("Light").tag("light")
-                        Text("System").tag("system")
+                Section(L("Darstellung & Recht 2027", "Appearance & 2027 Law")) {
+                    Picker(L("Design", "Theme"), selection: $themeMode) {
+                        Text(L("Dunkel", "Dark")).tag("dark")
+                        Text(L("Hell", "Light")).tag("light")
+                        Text(L("System", "System")).tag("system")
                     }
                     .pickerStyle(.segmented)
 
                     Button {
                         onOpenRecht2027()
                     } label: {
-                        Label("View 2027 Tax Parameters & Law", systemImage: "scale.3d")
+                        Label(L("Rechengrößen & Steuerrecht 2027", "View 2027 Tax Parameters & Law"), systemImage: "scale.3d")
                     }
                 }
 
-                Section("Reset Data") {
+                Section(L("Daten zurücksetzen", "Reset Data")) {
                     Button(role: .destructive) {
                         showResetConfirm = true
                     } label: {
-                        Label("Reset All Inputs to Default", systemImage: "arrow.counterclockwise")
+                        Label(L("Alle Eingaben zurücksetzen", "Reset All Inputs to Default"), systemImage: "arrow.counterclockwise")
                     }
                 }
 
-                Section("Legal Notice (§ 2 StBerG)") {
-                    Text("Non-binding mathematical simulation based on 2027 statutory parameters. Not tax or legal advice.")
+                Section(L("Rechtlicher Hinweis (§ 2 StBerG)", "Legal Notice (§ 2 StBerG)")) {
+                    Text(L("Unverbindliche Schätzung & Modellrechnung (2027). Keine Steuer-, Rechts- oder Abfindungsberatung. Keine Haftung.", "Non-binding estimate & simulation (2027). Not tax, legal, or severance advice. No legal liability."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
-            .navigationTitle("Settings & Report")
+            .navigationTitle(L("Einstellungen & Report", "Settings & Report"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
+                    Button(L("Fertig", "Done")) { dismiss() }
                 }
             }
-            .confirmationDialog("Reset all inputs?", isPresented: $showResetConfirm, titleVisibility: .visible) {
-                Button("Reset", role: .destructive) {
+            .confirmationDialog(L("Alle Eingaben zurücksetzen?", "Reset all inputs?"), isPresented: $showResetConfirm, titleVisibility: .visible) {
+                Button(L("Zurücksetzen", "Reset"), role: .destructive) {
                     onResetAll()
                 }
-                Button("Cancel", role: .cancel) {}
+                Button(L("Abbrechen", "Cancel"), role: .cancel) {}
             } message: {
-                Text("All values across Inputs, Tax Levers, Runway, and Job-Switch will be restored to defaults.")
+                Text(L("Alle Werte in Eingaben, Steuer-Hebel, Reichweite und Switch werden auf Standardwerte zurückgesetzt.", "All values across Inputs, Tax Levers, Runway, and Job-Switch will be restored to defaults."))
             }
         }
     }
@@ -2375,7 +2523,7 @@ struct AdaptiveAbfindungSliderRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("Severance Gross")
+                Text(L("Abfindung Brutto", "Severance Gross"))
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
                 Spacer(minLength: 6)
@@ -2423,18 +2571,18 @@ struct AdaptiveAbfindungSliderRow: View {
             .foregroundStyle(.secondary)
         }
         .padding(.vertical, 1)
-        .alert("Severance Gross (€)", isPresented: $showExactInputAlert) {
-            TextField("e.g. 342500", text: $exactInputText)
+        .alert(L("Abfindung Brutto (€)", "Severance Gross (€)"), isPresented: $showExactInputAlert) {
+            TextField(L("z. B. 342500", "e.g. 342500"), text: $exactInputText)
                 .keyboardType(.numberPad)
-            Button("Apply") {
+            Button(L("Übernehmen", "Apply")) {
                 let digitsOnly = exactInputText.filter { $0.isNumber }
                 if let parsed = Double(digitsOnly) {
                     amount = min(2_000_000, max(0, parsed))
                 }
             }
-            Button("Cancel", role: .cancel) {}
+            Button(L("Abbrechen", "Cancel"), role: .cancel) {}
         } message: {
-            Text("Enter the exact gross severance amount from your agreement.")
+            Text(L("Geben Sie den exakten Brutto-Abfindungsbetrag aus Ihrem Angebot ein.", "Enter the exact gross severance amount from your agreement."))
         }
     }
 }
@@ -2447,7 +2595,7 @@ struct InputsTabView: View {
     var showStickyBar: Bool = true
 
     private let kinderOptions: [Double] = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0]
-    private let monthNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    private var monthNames: [String] { LocalizationManager.shared.monthNames() }
 
     var body: some View {
         Form {
@@ -2455,7 +2603,7 @@ struct InputsTabView: View {
                 AdaptiveAbfindungSliderRow(amount: $engine.input.bruttoAbfindung)
 
                 CompactSliderRow(
-                    title: "Old Monthly Gross",
+                    title: L("Altes Monatsbrutto", "Old Monthly Gross"),
                     selectedInfoTopic: $selectedInfoTopic,
                     value: $engine.input.altesMonatsgehalt,
                     range: 3_000...20_000,
@@ -2463,7 +2611,7 @@ struct InputsTabView: View {
                 )
 
                 HStack(spacing: 8) {
-                    Text("Exit Month 2027")
+                    Text(L("Austrittsmonat 2027", "Exit Month 2027"))
                         .font(.subheadline.weight(.medium))
                         .lineLimit(1)
                     Spacer(minLength: 8)
@@ -2479,11 +2627,11 @@ struct InputsTabView: View {
 
                 Stepper(value: $engine.input.fristMonate, in: 1...12) {
                     HStack {
-                        Text("Notice Period")
+                        Text(L("Kündigungsfrist", "Notice Period"))
                             .font(.subheadline.weight(.medium))
                             .lineLimit(1)
                         Spacer()
-                        Text("\(engine.input.fristMonate) mo.")
+                        Text("\(engine.input.fristMonate) \(L("Mon.", "mo."))")
                             .font(.subheadline.bold())
                             .monospacedDigit()
                     }
@@ -2491,7 +2639,7 @@ struct InputsTabView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text("Employer Ref. Salary (LSt)")
+                        Text(L("AG-Fiktivgehalt (LSt)", "Employer Ref. Salary (LSt)"))
                             .font(.subheadline.weight(.medium))
                             .lineLimit(1)
                         InfoIconButton(topic: .agFiktiv, selectedTopic: $selectedInfoTopic)
@@ -2519,14 +2667,14 @@ struct InputsTabView: View {
                 .padding(.vertical, 1)
 
                 HStack(spacing: 8) {
-                    Text("New Job in 2027")
+                    Text(L("Neuer Job in 2027", "New Job in 2027"))
                         .font(.subheadline.weight(.medium))
                         .lineLimit(1)
                     Spacer(minLength: 8)
                     Picker("", selection: $engine.input.newJobStartMonth2027) {
-                        Text("No New Job").tag(0)
+                        Text(L("Kein Neu-Job", "No New Job")).tag(0)
                         ForEach(2...12, id: \.self) { m in
-                            Text("From \(monthNames[m - 1]) 2027").tag(m)
+                            Text("\(L("Ab", "From")) \(monthNames[m - 1]) 2027").tag(m)
                         }
                     }
                     .labelsHidden()
@@ -2536,8 +2684,8 @@ struct InputsTabView: View {
 
                 if engine.input.hasSyncedNewJob2027 {
                     CompactSliderRow(
-                        title: "New Monthly Gross",
-                        subtitle: "\(engine.result.newJobMonths2027) mo. in 2027 = \(eur(engine.result.newJobGross2027)) · Synced to Switch",
+                        title: L("Neues Monatsbrutto", "New Monthly Gross"),
+                        subtitle: L("\(engine.result.newJobMonths2027) Mon. in 2027 = \(eur(engine.result.newJobGross2027)) · Synchron mit Switch", "\(engine.result.newJobMonths2027) mo. in 2027 = \(eur(engine.result.newJobGross2027)) · Synced to Switch"),
                         selectedInfoTopic: $selectedInfoTopic,
                         value: $engine.input.newJobMonthlyGross,
                         range: 2_000...20_000,
@@ -2545,8 +2693,8 @@ struct InputsTabView: View {
                     )
                 } else {
                     CompactSliderRow(
-                        title: "Extra 2027 Salary (New Job)",
-                        subtitle: "Additional 2027 gross from a new job",
+                        title: L("Zusätzl. Gehalt 2027 (Neu-Job)", "Extra 2027 Salary (New Job)"),
+                        subtitle: L("Zusätzliches 2027er Brutto aus neuem Job", "Additional 2027 gross from a new job"),
                         selectedInfoTopic: $selectedInfoTopic,
                         value: $engine.input.neuesGehalt2027,
                         range: 0...150_000,
@@ -2556,21 +2704,21 @@ struct InputsTabView: View {
 
                 Toggle(isOn: $engine.input.claimAlg1In2027) {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Claim ALG 1 in 2027 (§ 32b)")
+                        Text(L("ALG 1 in 2027 beziehen (§ 32b)", "Claim ALG 1 in 2027 (§ 32b)"))
                             .font(.subheadline.weight(.medium))
                         Text(engine.result.alg1Months2027 > 0
-                             ? "\(engine.result.alg1Months2027) gap mo. = \(eur(engine.result.alg1Ersatzleistung2027)) (progression)"
-                             : "No eligible gap months in 2027")
+                             ? L("\(engine.result.alg1Months2027) Lückenmonate = \(eur(engine.result.alg1Ersatzleistung2027)) (Progression)", "\(engine.result.alg1Months2027) gap mo. = \(eur(engine.result.alg1Ersatzleistung2027)) (progression)")
+                             : L("Keine anspruchsberechtigten Lückenmonate in 2027", "No eligible gap months in 2027"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
 
                 CompactSliderRow(
-                    title: "Extra Work Expenses (> 1,430 €)",
+                    title: L("Extra Werbungskosten (> 1.430 €)", "Extra Work Expenses (> 1,430 €)"),
                     subtitle: engine.result.werbungskostenSaved > 0
-                        ? "Lawyer, coaching, search · Tax saved: \(eur(engine.result.werbungskostenSaved, showPlus: true))"
-                        : "Amount exceeding 2027 flat deduction (1,430 €)",
+                        ? L("Anwalt, Coaching, Bewerbung · Ersparnis: \(eur(engine.result.werbungskostenSaved, showPlus: true))", "Lawyer, coaching, search · Tax saved: \(eur(engine.result.werbungskostenSaved, showPlus: true))")
+                        : L("Betrag oberhalb der 2027er Pauschale (1.430 €)", "Amount exceeding 2027 flat deduction (1,430 €)"),
                     topic: .werbungskosten2027,
                     selectedInfoTopic: $selectedInfoTopic,
                     value: $engine.input.extraWerbungskosten2027,
@@ -2594,18 +2742,18 @@ struct InputsTabView: View {
                     }
                 }
             } header: {
-                Text("A · Core Data, New Job & ALG 1 (§ 32b)").font(.caption.weight(.semibold))
+                Text(L("A · Basisdaten, Neu-Job & ALG 1 (§ 32b)", "A · Core Data, New Job & ALG 1 (§ 32b)")).font(.caption.weight(.semibold))
             }
 
             Section {
                 HStack(spacing: 8) {
-                    Text("Tax Filing")
+                    Text(L("Steuertarif", "Tax Filing"))
                         .font(.subheadline.weight(.medium))
                         .lineLimit(1)
                     InfoIconButton(topic: .tariffSplitting, selectedTopic: $selectedInfoTopic)
                     Spacer(minLength: 6)
                     Picker("", selection: $engine.input.isSplitting) {
-                        Text("Single").tag(false)
+                        Text(L("Grundtarif", "Single")).tag(false)
                         Text("Splitting").tag(true)
                     }
                     .pickerStyle(.segmented)
@@ -2614,10 +2762,10 @@ struct InputsTabView: View {
 
                 if engine.input.isSplitting {
                     CompactSliderRow(
-                        title: "Partner 2027 Gross",
+                        title: L("Gehalt Partner/in 2027", "Partner 2027 Gross"),
                         subtitle: engine.result.partnerSplittingBreakEvenMax > 0
-                            ? "Severance advantage up to ~\(eur(engine.result.partnerSplittingBreakEvenMax))"
-                            : "No severance advantage from joint splitting",
+                            ? L("Abfindungs-Vorteil bis ca. \(eur(engine.result.partnerSplittingBreakEvenMax))", "Severance advantage up to ~\(eur(engine.result.partnerSplittingBreakEvenMax))")
+                            : L("Kein Abfindungs-Vorteil durch Splitting", "No severance advantage from joint splitting"),
                         selectedInfoTopic: $selectedInfoTopic,
                         value: $engine.input.partnerGehalt2027,
                         range: 0...150_000,
@@ -2629,11 +2777,11 @@ struct InputsTabView: View {
                     let bannerIcon = adv > 1 ? "checkmark.circle.fill" : (adv < -1 ? "exclamationmark.triangle.fill" : "equal.circle.fill")
                     let bannerText: String = {
                         if adv > 1 {
-                            return "Severance advantage: \(eur(adv, showPlus: true)) vs. single filing"
+                            return L("Splitting-Vorteil Abfindung: \(eur(adv, showPlus: true)) vs. Einzelveranlagung", "Severance advantage: \(eur(adv, showPlus: true)) vs. single filing")
                         } else if adv < -1 {
-                            return "One-fifth trap (severance): \(eur(adv)) disadvantage — single is cheaper"
+                            return L("Fünftel-Falle (Abfindung): \(eur(adv)) Nachteil — Einzelveranlagung günstiger", "One-fifth trap (severance): \(eur(adv)) disadvantage — single is cheaper")
                         } else {
-                            return "Neutral (0 €): No splitting gain on severance"
+                            return L("Neutral (0 €): Kein Splitting-Vorteil auf die Abfindung", "Neutral (0 €): No splitting gain on severance")
                         }
                     }()
 
@@ -2657,10 +2805,10 @@ struct InputsTabView: View {
 
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Child Allowances")
+                        Text(L("Kinderfreibetrag", "Child Allowances"))
                             .font(.subheadline.weight(.medium))
                             .lineLimit(1)
-                        Text("ALG 1: \(Int(engine.input.alg1SatzPct))% · § 31 Higher-Yield Test")
+                        Text(L("ALG 1: \(Int(engine.input.alg1SatzPct)) % · § 31 Günstigerprüfung", "ALG 1: \(Int(engine.input.alg1SatzPct))% · § 31 Higher-Yield Test"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -2676,7 +2824,7 @@ struct InputsTabView: View {
                 }
 
                 HStack(spacing: 8) {
-                    Text("Church Tax")
+                    Text(L("Kirchensteuer", "Church Tax"))
                         .font(.subheadline.weight(.medium))
                         .lineLimit(1)
                     Spacer(minLength: 6)
@@ -2693,13 +2841,13 @@ struct InputsTabView: View {
                     Toggle(isOn: $engine.input.churchTaxPartialRemission) {
                         VStack(alignment: .leading, spacing: 1) {
                             HStack(spacing: 4) {
-                                Text("50% Church Tax Remission")
+                                Text(L("50 % Kirchensteuer-Teilerlass", "50% Church Tax Remission"))
                                     .font(.subheadline.weight(.medium))
                                 InfoIconButton(topic: .churchTaxRemission, selectedTopic: $selectedInfoTopic)
                             }
                             Text(engine.input.churchTaxPartialRemission
-                                 ? "Saves \(eur(engine.result.churchTaxRemissionSaved, showPlus: true)) (requires diocese application)"
-                                 : "50% equitable remission on severance upon application")
+                                 ? L("Spart \(eur(engine.result.churchTaxRemissionSaved, showPlus: true)) (Antrag bei Kirche erforderlich)", "Saves \(eur(engine.result.churchTaxRemissionSaved, showPlus: true)) (requires diocese application)")
+                                 : L("50 % Billigkeitserlass auf Abfindung auf Antrag", "50% equitable remission on severance upon application"))
                                 .font(.caption)
                                 .foregroundStyle(engine.input.churchTaxPartialRemission ? Color.green : Color.secondary)
                         }
@@ -2708,7 +2856,7 @@ struct InputsTabView: View {
                 }
 
                 HStack(spacing: 8) {
-                    Text("Pre-Exit Health Ins.")
+                    Text(L("GKV vor Austritt", "Pre-Exit Health Ins."))
                         .font(.subheadline.weight(.medium))
                         .lineLimit(1)
                     InfoIconButton(topic: .preExitGkv, selectedTopic: $selectedInfoTopic)
@@ -2726,7 +2874,7 @@ struct InputsTabView: View {
                 if engine.input.preExitGkv != .pkv {
                     Stepper(value: $engine.input.kvZusatzbeitragPct, in: 0.5...6.0, step: 0.1) {
                         HStack {
-                            Text("GKV Add-on Rate")
+                            Text(L("KV-Zusatzbeitrag", "GKV Add-on Rate"))
                                 .font(.subheadline.weight(.medium))
                                 .lineLimit(1)
                             Spacer()
@@ -2737,13 +2885,13 @@ struct InputsTabView: View {
                     }
                 }
             } header: {
-                Text("Family, Children & Taxes").font(.caption.weight(.semibold))
+                Text(L("Familie, Kinder & Steuern", "Family, Children & Taxes")).font(.caption.weight(.semibold))
             }
 
             Section {
                 Toggle(isOn: $engine.input.turboEnabled) {
                     HStack(spacing: 5) {
-                        Text("Sprinter Option (Immediate Exit)")
+                        Text(L("Sprinter-Option (Sofort-Austritt)", "Sprinter Option (Immediate Exit)"))
                             .font(.subheadline.weight(.medium))
                         Button {
                             selectedInfoTopic = .alg1Rules
@@ -2760,7 +2908,7 @@ struct InputsTabView: View {
 
                 if engine.input.turboEnabled {
                     CompactSliderRow(
-                        title: "Sprinter Multiplier",
+                        title: L("Sprinter-Faktor", "Sprinter Multiplier"),
                         subtitle: "Bonus: \(eur(engine.result.sprinterBonusGross, showPlus: true))",
                         selectedInfoTopic: $selectedInfoTopic,
                         value: $engine.input.turboFaktor,
@@ -2771,18 +2919,18 @@ struct InputsTabView: View {
 
                     Toggle(isOn: $engine.input.includeAlg1Loss) {
                         VStack(alignment: .leading, spacing: 1) {
-                            Text("Deduct ALG 1 Suspension (12 wks)")
+                            Text(L("ALG-1-Sperrzeit abziehen (12 Wo.)", "Deduct ALG 1 Suspension (12 wks)"))
                                 .font(.subheadline.weight(.medium))
                             Text(engine.input.includeAlg1Loss
-                                 ? "Suspension active → \(max(0, engine.input.alg1ClaimMonths - 3)) mo. ALG 1 after buffer"
-                                 : "No suspension → \(engine.input.alg1ClaimMonths) mo. ALG 1 after waiting period")
+                                 ? L("Sperrzeit aktiv → \(max(0, engine.input.alg1ClaimMonths - 3)) Mon. ALG 1 nach Puffer", "Suspension active → \(max(0, engine.input.alg1ClaimMonths - 3)) mo. ALG 1 after buffer")
+                                 : L("Ohne Sperrzeit → \(engine.input.alg1ClaimMonths) Mon. ALG 1 nach Ruhenszeit", "No suspension → \(engine.input.alg1ClaimMonths) mo. ALG 1 after waiting period"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                     }
                 }
             } header: {
-                Text("Early Exit").font(.caption.weight(.semibold))
+                Text(L("Vorzeitiger Austritt", "Early Exit")).font(.caption.weight(.semibold))
             }
         }
         .listSectionSpacing(10)
@@ -2802,6 +2950,7 @@ struct TaxOptimizationTabView: View {
     var showStickyBar: Bool = true
 
     @State private var showDrvCalculator: Bool = false
+    @State private var showBavCapCalculator: Bool = false
 
     private var drvSliderMax: Double {
         max(60_000, ceil(engine.result.solvedDrv / 5_000.0) * 5_000.0)
@@ -2872,15 +3021,6 @@ struct TaxOptimizationTabView: View {
                     }
                 }
 
-                // Option A: Stacked Bar Chart (Tax Savings by Lever in Exact Card Order #1 -> #5)
-                if !engine.result.leverBars.isEmpty {
-                    Section {
-                        OptionALeverBarChartCard(bars: engine.result.leverBars, embeddedInForm: true)
-                    } header: {
-                        Text(L("Steuerersparnis je Hebel (Option A)", "Tax Savings by Lever (Option A)")).font(.caption.weight(.semibold))
-                    }
-                }
-
                 // Movable 5-Lever Priority Stack (#1 -> #5, drives marginal math & Custom Priority solver)
                 ForEach(Array(engine.input.leverOrder.enumerated()), id: \.element) { idx, lever in
                     let rank = idx + 1
@@ -2898,6 +3038,24 @@ struct TaxOptimizationTabView: View {
             if showStickyBar {
                 StickyKPIBar()
             }
+        }
+        .sheet(isPresented: $showBavCapCalculator) {
+            BavCapCalculatorSheet(
+                initialServiceYears: engine.input.bavServiceYears,
+                initialAlreadyUsed2027: engine.input.bavAlreadyUsed2027,
+                regularCap2027: engine.bavRegularCap2027,
+                perYear2027: engine.bavPerServiceYear2027,
+                onOpenInfo: {
+                    showBavCapCalculator = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                        selectedInfoTopic = .bav63
+                    }
+                },
+                onApply: { years, used, applyToSlider in
+                    engine.applyBavExactCap(serviceYears: years, alreadyUsed2027: used, applyToSlider: applyToSlider)
+                    showBavCapCalculator = false
+                }
+            )
         }
         .sheet(isPresented: $showDrvCalculator) {
             DrvDeficitCalculatorSheet(
@@ -2970,18 +3128,19 @@ struct TaxOptimizationTabView: View {
     private func leverBody(for lever: TaxLeverKind, rank: Int) -> some View {
         switch lever {
         case .bav:
+            let bavCap = max(1_000, engine.effectiveBavMaxCap)
             CompactSliderRow(
                 title: L("\(rank). bAV-Umwandlung (§ 3 Nr. 63)", "\(rank). bAV Conversion (§ 3 Nr. 63)"),
-                subtitle: L("Max \(eur(engine.bavMaxTotal)) → bis zu \(eur(engine.result.bavMaxCapSavings, showPlus: true)) (\(pct(engine.result.bavMaxCapPct)))",
-                            "Max \(eur(engine.bavMaxTotal)) → up to \(eur(engine.result.bavMaxCapSavings, showPlus: true)) (\(pct(engine.result.bavMaxCapPct)))"),
+                subtitle: L("Cap \(eur(engine.effectiveBavMaxCap)) (\(min(10, engine.input.bavServiceYears)) J.) → bis zu \(eur(engine.result.bavMaxCapSavings, showPlus: true)) (\(pct(engine.result.bavMaxCapPct)))",
+                            "Cap \(eur(engine.effectiveBavMaxCap)) (\(min(10, engine.input.bavServiceYears)) yrs) → up to \(eur(engine.result.bavMaxCapSavings, showPlus: true)) (\(pct(engine.result.bavMaxCapPct)))"),
                 topic: .bav63,
                 selectedInfoTopic: $selectedInfoTopic,
                 value: Binding(
-                    get: { engine.result.solvedBav },
-                    set: { val in engine.updateManualLever { $0.bavAmount = val } }
+                    get: { min(engine.result.solvedBav, bavCap) },
+                    set: { val in engine.updateManualLever { $0.bavAmount = min(val, engine.effectiveBavMaxCap) } }
                 ),
-                range: 0...engine.bavMaxTotal,
-                step: 1_000
+                range: 0...bavCap,
+                step: 500
             )
 
             if engine.result.solvedBav > 0 {
@@ -2991,6 +3150,18 @@ struct TaxOptimizationTabView: View {
                     percent: engine.result.bavSavingsPct,
                     color: .blue
                 )
+            }
+
+            Button {
+                showBavCapCalculator = true
+            } label: {
+                HStack {
+                    Image(systemName: "function")
+                    Text(L("Exakten bAV-Höchstbetrag berechnen (\(eur(engine.effectiveBavMaxCap)))",
+                           "Calculate Exact bAV Cap (\(eur(engine.effectiveBavMaxCap)))"))
+                        .font(.caption.weight(.semibold))
+                }
+                .frame(maxWidth: .infinity)
             }
 
         case .ruerup:
@@ -3270,18 +3441,18 @@ struct DrvDeficitCalculatorSheet: View {
                 Section {
                     Stepper(value: $currentAge, in: 35...62) {
                         HStack {
-                            Text("Current Age")
+                            Text(L("Aktuelles Alter", "Current Age"))
                                 .font(.subheadline.weight(.medium))
                             Spacer()
-                            Text("\(currentAge) yrs")
+                            Text("\(currentAge) \(L("J.", "yrs"))")
                                 .font(.subheadline.bold())
                                 .monospacedDigit()
                         }
                     }
 
                     CompactSliderRow(
-                        title: "Current Pension Points (EP)",
-                        subtitle: "From your latest DRV pension statement",
+                        title: L("Aktuelle Entgeltpunkte (EP)", "Current Pension Points (EP)"),
+                        subtitle: L("Aus Ihrer aktuellen DRV-Rentenauskunft", "From your latest DRV pension statement"),
                         selectedInfoTopic: .constant(nil),
                         value: $currentEp,
                         range: 0...80,
@@ -3290,8 +3461,8 @@ struct DrvDeficitCalculatorSheet: View {
                     )
 
                     CompactSliderRow(
-                        title: "Future EP per Year",
-                        subtitle: "0.0 EP as privateer · max ~1.99 EP at cap",
+                        title: L("Künftige EP pro Jahr", "Future EP per Year"),
+                        subtitle: L("0,0 EP als Privatier · max. ~1,99 EP an der BBG", "0.0 EP as privateer · max ~1.99 EP at cap"),
                         selectedInfoTopic: .constant(nil),
                         value: $futureEpPerYear,
                         range: 0.0...2.0,
@@ -3301,10 +3472,10 @@ struct DrvDeficitCalculatorSheet: View {
 
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            Text("Target Retirement Age")
+                            Text(L("Gewünschtes Rentenalter", "Target Retirement Age"))
                                 .font(.subheadline.weight(.medium))
                             Spacer()
-                            Text("Penalty: \(pct(penaltyPct))")
+                            Text("\(L("Abschlag", "Penalty")): \(pct(penaltyPct))")
                                 .font(.caption.bold())
                                 .monospacedDigit()
                                 .foregroundStyle(monthsEarly > 0 ? Color.orange : Color.secondary)
@@ -3316,32 +3487,32 @@ struct DrvDeficitCalculatorSheet: View {
                         }
                         .pickerStyle(.segmented)
                         if targetRetirementAge == 67 {
-                            Text("At statutory retirement age 67 there is no early-retirement penalty (0 € buyback).")
+                            Text(L("Mit der Regelaltersgrenze 67 fällt kein Abschlag an (0 € Ausgleich).", "At statutory retirement age 67 there is no early-retirement penalty (0 € buyback)."))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                     }
                     .padding(.vertical, 2)
                 } header: {
-                    Text("Your DRV Pension Data (§ 187a SGB VI)").font(.caption.weight(.semibold))
+                    Text(L("Ihre DRV-Rentendaten (§ 187a SGB VI)", "Your DRV Pension Data (§ 187a SGB VI)")).font(.caption.weight(.semibold))
                 }
 
                 Section {
-                    resultRow("Projected EP at age \(targetRetirementAge)", "\(dec2(projectedEp)) EP")
-                    resultRow("Early-retirement penalty (\(monthsEarly) mo. × 0.3%)", pct(penaltyPct), valueColor: monthsEarly > 0 ? .orange : .secondary)
-                    resultRow("Missing EP (incl. access factor \(dec2(zugangsfaktor)))", "\(dec2(missingEp)) EP", valueColor: .teal, bold: true)
-                    resultRow("2027 price per EP (18.6% × \(eur(avgWage2027)))", eur(costPerEp2027))
+                    resultRow(L("Prognostizierte EP mit Alter \(targetRetirementAge)", "Projected EP at age \(targetRetirementAge)"), "\(dec2(projectedEp)) EP")
+                    resultRow(L("Rentenabschlag (\(monthsEarly) Mon. × 0,3 %)", "Early-retirement penalty (\(monthsEarly) mo. × 0.3%)"), pct(penaltyPct), valueColor: monthsEarly > 0 ? .orange : .secondary)
+                    resultRow(L("Fehlende EP (inkl. Zugangsfaktor \(dec2(zugangsfaktor)))", "Missing EP (incl. access factor \(dec2(zugangsfaktor)))"), "\(dec2(missingEp)) EP", valueColor: .teal, bold: true)
+                    resultRow(L("2027 Preis pro EP (18,6 % × \(eur(avgWage2027)))", "2027 price per EP (18.6% × \(eur(avgWage2027)))"), eur(costPerEp2027))
                     Divider()
-                    resultRow("Max V0210 Buyback (2027)", eur(maxBuybackEur), valueColor: .teal, bold: true)
+                    resultRow(L("Max. V0210-Ausgleich (2027)", "Max V0210 Buyback (2027)"), eur(maxBuybackEur), valueColor: .teal, bold: true)
                 } header: {
-                    Text("V0210 Buyback Estimate (2027 Rates)").font(.caption.weight(.semibold))
+                    Text(L("V0210-Schätzung (2027er Werte)", "V0210 Buyback Estimate (2027 Rates)")).font(.caption.weight(.semibold))
                 }
 
                 Section {
                     Button {
                         onApply(maxBuybackEur)
                     } label: {
-                        Label("Apply Amount (\(eur(maxBuybackEur))) to DRV Lever", systemImage: "checkmark.circle.fill")
+                        Label(L("Betrag (\(eur(maxBuybackEur))) in DRV-Hebel übernehmen", "Apply Amount (\(eur(maxBuybackEur))) to DRV Lever"), systemImage: "checkmark.circle.fill")
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity)
                     }
@@ -3350,19 +3521,19 @@ struct DrvDeficitCalculatorSheet: View {
                     Button {
                         onOpenInfo()
                     } label: {
-                        Label("Read Form V0210 Rules & Eligibility", systemImage: "questionmark.circle")
+                        Label(L("Formular V0210 Regeln & Ablauf lesen", "Read Form V0210 Rules & Eligibility"), systemImage: "questionmark.circle")
                             .font(.caption.weight(.medium))
                     }
                 } footer: {
-                    Text("Requires at least 35 insurance years by retirement. Only the official written DRV calculation notice (V0210) is binding.")
+                    Text(L("Erfordert mind. 35 Versicherungsjahre bis zum Rentenbeginn. Verbindlich ist ausschließlich die schriftliche Auskunft der DRV (V0210).", "Requires at least 35 insurance years by retirement. Only the official written DRV calculation notice (V0210) is binding."))
                         .font(.caption2)
                 }
             }
-            .navigationTitle("DRV Deficit Calculator")
+            .navigationTitle(L("DRV Defizit-Rechner", "DRV Deficit Calculator"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Close") { dismiss() }
+                    Button(L("Schließen", "Close")) { dismiss() }
                 }
             }
         }
@@ -3436,10 +3607,10 @@ struct ResultsTabView: View {
         ScrollView {
             VStack(spacing: isWide ? 12 : 10) {
                 LazyVGrid(columns: kpiColumns, spacing: isWide ? 10 : 8) {
-                    kpiCard("2027 Immediate Net", value: eur(engine.result.sofortNetto2027), subtitle: "after payroll tax", color: .orange)
-                    kpiCard("Oct 2028 FA Refund", value: eur(engine.result.finanzamtRefundOct2028, showPlus: true), subtitle: "§ 34 & § 32b EStG", color: engine.result.finanzamtRefundOct2028 >= 0 ? .green : .red)
-                    kpiCard("Cash Net Severance", value: eur(engine.result.barNettoAbfindung), subtitle: "2027 Net + Oct 28 FA", color: .blue)
-                    kpiCard("Cash Liquidity End 28", value: eur(engine.result.endLiquidity2028), subtitle: "incl. 2027 net salary", color: .purple)
+                    kpiCard(L("Sofort-Netto 2027", "2027 Immediate Net"), value: eur(engine.result.sofortNetto2027), subtitle: L("nach Lohnsteuerabzug", "after payroll tax"), color: .orange)
+                    kpiCard(L("FA-Erstattung Okt. 2028", "Oct 2028 FA Refund"), value: eur(engine.result.finanzamtRefundOct2028, showPlus: true), subtitle: "§ 34 & § 32b EStG", color: engine.result.finanzamtRefundOct2028 >= 0 ? .green : .red)
+                    kpiCard(L("Bar-Netto Abfindung", "Cash Net Severance"), value: eur(engine.result.barNettoAbfindung), subtitle: L("Sofort 2027 + Okt. 28 FA", "2027 Net + Oct 28 FA"), color: .blue)
+                    kpiCard(L("Bar-Liquidität Ende 28", "Cash Liquidity End 28"), value: eur(engine.result.endLiquidity2028), subtitle: L("inkl. 2027 Nettogehalt", "incl. 2027 net salary"), color: .purple)
                 }
 
                 if isWide {
@@ -3487,7 +3658,7 @@ struct ResultsTabView: View {
                         }
                     } label: {
                         HStack(spacing: 6) {
-                            Text("Tax Lever Savings (\(activeLevers.count) active)")
+                            Text(L("Steuer-Hebel Ersparnis (\(activeLevers.count) aktiv)", "Tax Lever Savings (\(activeLevers.count) active)"))
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.primary)
                             Spacer()
@@ -3503,7 +3674,7 @@ struct ResultsTabView: View {
                 }
 
                 if AppConfig.enableProModules && !engine.result.leverBars.isEmpty {
-                    OptionALeverBarChartCard(bars: engine.result.leverBars, embeddedInForm: false)
+                    TwoToneLeverRealityBarChartCard(bars: engine.result.leverBars)
                 }
 
                 if !isWide {
@@ -3525,7 +3696,7 @@ struct ResultsTabView: View {
                 }
 
                 HStack {
-                    Text("DETAILED BREAKDOWN")
+                    Text(L("DETAIL-ABRECHNUNG", "DETAILED BREAKDOWN"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -3539,7 +3710,7 @@ struct ResultsTabView: View {
                         }
                     } label: {
                         Label(
-                            allTablesExpanded ? "Collapse All" : "Expand All",
+                            allTablesExpanded ? L("Alle schließen", "Collapse All") : L("Alle öffnen", "Expand All"),
                             systemImage: allTablesExpanded ? "rectangle.compress.vertical" : "rectangle.expand.vertical"
                         )
                         .font(.caption.weight(.semibold))
@@ -3552,7 +3723,7 @@ struct ResultsTabView: View {
 
                 LazyVGrid(columns: tableColumns, spacing: 10) {
                     tableCard(
-                        title: "1. Employer Payroll (2027)",
+                        title: L("1. Sofort-Abrechnung AG (2027)", "1. Employer Payroll (2027)"),
                         badge: eur(engine.result.sofortNetto2027),
                         badgeColor: .orange,
                         isExpanded: $showTable1
@@ -3575,7 +3746,7 @@ struct ResultsTabView: View {
                     }
 
                     tableCard(
-                        title: "2. Final Tax Assessment (2028)",
+                        title: L("2. Endabrechnung Finanzamt (2028)", "2. Final Tax Assessment (2028)"),
                         badge: eur(engine.result.barNettoAbfindung),
                         badgeColor: .blue,
                         isExpanded: $showTable2
@@ -3612,7 +3783,7 @@ struct ResultsTabView: View {
                     }
 
                     tableCard(
-                        title: "3. Hard Cash-Flow Timeline",
+                        title: L("3. Harter Liquiditäts-Zeitstrahl", "3. Hard Cash-Flow Timeline"),
                         badge: eur(engine.result.endLiquidity2028),
                         badgeColor: .purple,
                         isExpanded: $showTable3
@@ -3643,7 +3814,7 @@ struct ResultsTabView: View {
 
                     if engine.result.vorsorgeTotalBrutto > 0 {
                         tableCard(
-                            title: "4. Retirement Capital (Future)",
+                            title: L("4. Altersvorsorge-Kapital (Zukunft)", "4. Retirement Capital (Future)"),
                             topic: .vorsorgeKapital,
                             badge: eur(engine.result.vorsorgeTotalBrutto),
                             badgeColor: .teal,
@@ -3666,7 +3837,7 @@ struct ResultsTabView: View {
                 }
 
                 Button(action: onOpenPDFOptions) {
-                    Label("Visual A4 PDF Report (Charts & Full Tables)", systemImage: "doc.richtext")
+                    Label(L("Visueller A4 PDF-Report (Charts & Tabellen)", "Visual A4 PDF Report (Charts & Full Tables)"), systemImage: "doc.richtext")
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: isWide ? 380 : .infinity)
                         .padding(.vertical, 10)
@@ -3787,7 +3958,7 @@ struct GrossToNetBarChartCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 5) {
-                Text("Severance: Cash Gross → Cash Net")
+                Text(L("Abfindung: Bar-Brutto → Bar-Netto", "Severance: Cash Gross → Cash Net"))
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
@@ -3817,7 +3988,7 @@ struct GrossToNetBarChartCard: View {
                 .background(Color.secondary.opacity(0.12))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             } else {
-                Text("Tap & drag bars for exact figures")
+                Text(L("Balken antippen/ziehen für exakte Werte", "Tap & drag bars for exact figures"))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -3871,7 +4042,7 @@ struct CollapsibleSprinterWaterfallCard: View {
                         isExpanded.toggle()
                     }
                 } label: {
-                    Text(isExpanded ? "Sprinter Net Bridge (Waterfall)" : "Sprinter Net Advantage")
+                    Text(isExpanded ? L("Sprinter Netto-Brücke (Wasserfall)", "Sprinter Net Bridge (Waterfall)") : L("Sprinter Netto-Vorteil", "Sprinter Net Advantage"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
@@ -3925,7 +4096,7 @@ struct CollapsibleSprinterWaterfallCard: View {
                     .background(Color.secondary.opacity(0.12))
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 } else {
-                    Text("Tap & drag for step values")
+                    Text(L("Antippen/ziehen für Stufenwerte", "Tap & drag for step values"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -3998,13 +4169,13 @@ struct SideBySideResultDonutsCard: View {
     var body: some View {
         HStack(spacing: 8) {
             donutCard(
-                title: "1. Employer Payroll",
+                title: L("1. AG-Abrechnung", "1. Employer Payroll"),
                 total: max(0, sofortNetto + upfrontTax),
                 slices: slices1,
                 selectedAngle: $selectedAngle1
             )
             donutCard(
-                title: "2. Final Assessment",
+                title: L("2. FA-Endabrechnung", "2. Final Assessment"),
                 total: max(0, barNetto + finalTax),
                 slices: slices2,
                 selectedAngle: $selectedAngle2
@@ -4083,7 +4254,7 @@ struct SideBySideResultDonutsCard: View {
                 }
             }
 
-            Text("Tap/drag for values")
+            Text(L("Antippen für Werte", "Tap/drag for values"))
                 .font(.system(size: 9))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .center)
@@ -4124,13 +4295,13 @@ struct ReichweiteTabView: View {
         ScrollView {
             VStack(spacing: isWide ? 12 : 10) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("PARAMETERS · SURVIVAL WITHOUT A JOB")
+                    Text(L("PARAMETER · ÜBERLEBEN OHNE JOB", "PARAMETERS · SURVIVAL WITHOUT A JOB"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
 
                     LazyVGrid(columns: paramColumns, spacing: 12) {
                         CompactSliderRow(
-                            title: "Monthly Net Expenses",
+                            title: L("Monatliche Netto-Ausgaben", "Monthly Net Expenses"),
                             selectedInfoTopic: $selectedInfoTopic,
                             value: $engine.input.monthlyExpenses,
                             range: 1_500...8_000,
@@ -4138,7 +4309,7 @@ struct ReichweiteTabView: View {
                         )
 
                         CompactSliderRow(
-                            title: "One-Time Outflow 2027 (Day-0)",
+                            title: L("Einmal-Abfluss 2027 (Tag 0)", "One-Time Outflow 2027 (Day-0)"),
                             selectedInfoTopic: $selectedInfoTopic,
                             value: $engine.input.upfrontSpend2027,
                             range: 0...80_000,
@@ -4147,7 +4318,7 @@ struct ReichweiteTabView: View {
 
                         Stepper(value: $engine.input.alg1ClaimMonths, in: 6...24, step: 3) {
                             HStack {
-                                Text("ALG 1 Entitlement (\(Int(engine.input.alg1SatzPct))%)")
+                                Text(L("ALG-1-Anspruch (\(Int(engine.input.alg1SatzPct)) %)", "ALG 1 Entitlement (\(Int(engine.input.alg1SatzPct))%)"))
                                     .font(.subheadline.weight(.medium))
                                     .lineLimit(1)
                                 Spacer()
@@ -4159,7 +4330,7 @@ struct ReichweiteTabView: View {
 
                         VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
-                                Text("Health Ins. After ALG 1")
+                                Text(L("GKV nach ALG 1", "Health Ins. After ALG 1"))
                                     .font(.subheadline.weight(.medium))
                                     .lineLimit(1)
                                     .layoutPriority(1)
@@ -4199,7 +4370,7 @@ struct ReichweiteTabView: View {
 
                         if engine.input.postAlg1GkvMode == .individuell {
                             CompactSliderRow(
-                                title: "Custom Post-ALG 1 Health Ins.",
+                                title: L("Eigene GKV/PV nach ALG 1", "Custom Post-ALG 1 Health Ins."),
                                 selectedInfoTopic: $selectedInfoTopic,
                                 value: $engine.input.customPostGkvMonthly,
                                 range: 0...1_400,
@@ -4209,8 +4380,8 @@ struct ReichweiteTabView: View {
                         }
 
                         CompactSliderRow(
-                            title: "Real Return p.a. (After Tax)",
-                            subtitle: "Net return after capital gains tax − inflation",
+                            title: L("Real-Rendite p.a. (nach Steuer)", "Real Return p.a. (After Tax)"),
+                            subtitle: L("Netto-Rendite nach Abgeltungsteuer − Inflation", "Net return after capital gains tax − inflation"),
                             topic: .realReturnInflation,
                             selectedInfoTopic: $selectedInfoTopic,
                             value: $engine.input.realReturnPct,
@@ -4219,7 +4390,7 @@ struct ReichweiteTabView: View {
                             valueFormatter: { pct($0) }
                         )
 
-                        Toggle("Save Salary Surplus in Notice Period", isOn: $engine.input.includeSalarySurplus)
+                        Toggle(L("Gehalts-Überschuss in Frist sparen", "Save Salary Surplus in Notice Period"), isOn: $engine.input.includeSalarySurplus)
                             .font(.subheadline.weight(.medium))
                     }
                 }
@@ -4249,7 +4420,7 @@ struct ReichweiteTabView: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 5) {
-                        Text("Life-Phase Timeline")
+                        Text(L("Lebensphasen-Zeitstrahl", "Life-Phase Timeline"))
                             .font(.subheadline.weight(.semibold))
                         Button {
                             selectedInfoTopic = .reichweiteLogic
@@ -4346,16 +4517,16 @@ struct ReichweiteTabView: View {
 
     private var milestonesCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("MILESTONES")
+            Text(L("MEILENSTEINE", "MILESTONES"))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
-            milestoneRow("ALG 1 ends", std: engine.result.standardAlg1EndDate, spr: engine.result.sprinterAlg1EndDate)
-            milestoneRow("Cash depleted", std: engine.result.standardDepletionDate, spr: engine.result.sprinterDepletionDate)
-            milestoneRow("Oct 2028 Bridge", std: engine.result.standardBridgeSafe ? "Safe" : "Shortfall", spr: engine.result.sprinterBridgeSafe ? "Safe" : "Shortfall")
+            milestoneRow(L("ALG 1 endet", "ALG 1 ends"), std: engine.result.standardAlg1EndDate, spr: engine.result.sprinterAlg1EndDate)
+            milestoneRow(L("Geld aufgebraucht", "Cash depleted"), std: engine.result.standardDepletionDate, spr: engine.result.sprinterDepletionDate)
+            milestoneRow(L("Okt.-2028-Brücke", "Oct 2028 Bridge"), std: engine.result.standardBridgeSafe ? "Safe" : "Shortfall", spr: engine.result.sprinterBridgeSafe ? "Safe" : "Shortfall")
             if abs(engine.input.realReturnPct) > 0.01 {
                 Divider()
                 HStack(spacing: 6) {
-                    Text("Real Return / Inflation")
+                    Text(L("Real-Rendite / Inflation", "Real Return / Inflation"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -4433,12 +4604,12 @@ struct JobSwitchTabView: View {
             VStack(spacing: isWide ? 12 : 10) {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
-                        Text("PARAMETERS · SALARY SWITCH")
+                        Text(L("PARAMETER · GEHALTS-SWITCH", "PARAMETERS · SALARY SWITCH"))
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                         Spacer()
                         if engine.result.isSwitchSyncedFromInputs {
-                            Label("Synced from Inputs", systemImage: "arrow.triangle.2.circlepath")
+                            Label(L("Synchron aus Eingaben", "Synced from Inputs"), systemImage: "arrow.triangle.2.circlepath")
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
@@ -4452,7 +4623,7 @@ struct JobSwitchTabView: View {
                         if engine.result.isSwitchSyncedFromInputs {
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack {
-                                    Text("New Annual Gross")
+                                    Text(L("Neues Jahresbrutto", "New Annual Gross"))
                                         .font(.subheadline.weight(.medium))
                                     Spacer()
                                     Text(eur(engine.result.effectiveSwitchNewAnnualGross))
@@ -4468,7 +4639,7 @@ struct JobSwitchTabView: View {
 
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack {
-                                    Text("Pause Before Restart")
+                                    Text(L("Pause vor Neustart", "Pause Before Restart"))
                                         .font(.subheadline.weight(.medium))
                                     Spacer()
                                     Text("Std: \(engine.result.effectiveSwitchPauseStd) mo. · Spr: \(engine.result.effectiveSwitchPauseSpr) mo.")
@@ -4483,7 +4654,7 @@ struct JobSwitchTabView: View {
                             .padding(.vertical, 2)
                         } else {
                             CompactSliderRow(
-                                title: "New Annual Gross",
+                                title: L("Neues Jahresbrutto", "New Annual Gross"),
                                 subtitle: "Old: \(eur(engine.input.altesMonatsgehalt * 12)) / yr",
                                 selectedInfoTopic: $selectedInfoTopic,
                                 value: $engine.input.switchNewAnnualGross,
@@ -4493,7 +4664,7 @@ struct JobSwitchTabView: View {
 
                             Stepper(value: $engine.input.switchStartDelayMonths, in: 0...12) {
                                 HStack {
-                                    Text("Pause Before Restart")
+                                    Text(L("Pause vor Neustart", "Pause Before Restart"))
                                         .font(.subheadline.weight(.medium))
                                     Spacer()
                                     Text("\(engine.input.switchStartDelayMonths) mo.")
@@ -4504,7 +4675,7 @@ struct JobSwitchTabView: View {
                         }
 
                         CompactSliderRow(
-                            title: "Annual Salary Growth (Symmetric)",
+                            title: L("Gehaltswachstum p.a. (symmetrisch)", "Annual Salary Growth (Symmetric)"),
                             selectedInfoTopic: $selectedInfoTopic,
                             value: $engine.input.switchAnnualGrowthPct,
                             range: 0.0...6.0,
@@ -4575,11 +4746,11 @@ struct JobSwitchTabView: View {
 
     private var comparisonCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("MULTI-YEAR COMPARISON")
+            Text(L("VERGLEICH NACH JAHREN", "MULTI-YEAR COMPARISON"))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
-            switchRow("After 5 Years", std: engine.result.switchDeltaYear5Std, spr: engine.result.switchDeltaYear5Spr)
-            switchRow("After 10 Years", std: engine.result.switchDeltaYear10Std, spr: engine.result.switchDeltaYear10Spr)
+            switchRow(L("Nach 5 Jahren", "After 5 Years"), std: engine.result.switchDeltaYear5Std, spr: engine.result.switchDeltaYear5Spr)
+            switchRow(L("Nach 10 Jahren", "After 10 Years"), std: engine.result.switchDeltaYear10Std, spr: engine.result.switchDeltaYear10Spr)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .padding(12)
@@ -4635,12 +4806,12 @@ struct ReichweiteAreaChartCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Cash Balance Trajectory (€)")
+                Text(L("Konto-Liquiditätsverlauf (€)", "Cash Balance Trajectory (€)"))
                     .font(.subheadline.weight(.semibold))
                 Spacer()
                 Picker("", selection: $filter) {
                     ForEach(ChartStrategyFilter.allCases) { f in
-                        Text(f.rawValue).tag(f)
+                        Text(f.displayName).tag(f)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -4664,7 +4835,7 @@ struct ReichweiteAreaChartCard: View {
                 .background(Color.secondary.opacity(0.12))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             } else {
-                Text("Tap & drag for monthly balances")
+                Text(L("Antippen/ziehen für Monatswerte", "Tap & drag for monthly balances"))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -4853,12 +5024,12 @@ struct SwitchAreaChartCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Cumulative Wealth Advantage (€)")
+                Text(L("Kumulierter Vermögens-Vorsprung (€)", "Cumulative Wealth Advantage (€)"))
                     .font(.subheadline.weight(.semibold))
                 Spacer()
                 Picker("", selection: $filter) {
                     ForEach(ChartStrategyFilter.allCases) { f in
-                        Text(f.rawValue).tag(f)
+                        Text(f.displayName).tag(f)
                     }
                 }
                 .pickerStyle(.segmented)
@@ -4882,7 +5053,7 @@ struct SwitchAreaChartCard: View {
                 .background(Color.secondary.opacity(0.12))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             } else {
-                Text("Tap & drag for annual values")
+                Text(L("Antippen/ziehen für Jahreswerte", "Tap & drag for annual values"))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -5094,7 +5265,7 @@ private struct PDFPageShell<Content: View>: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("SeverancePilot 2027 · Complete Analysis")
+                    Text(L("AbfindungsPilot 2027 · Gesamtanalyse", "SeverancePilot 2027 · Complete Analysis"))
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.blue)
                     Text(title)
@@ -5118,7 +5289,7 @@ private struct PDFPageShell<Content: View>: View {
             Spacer(minLength: 4)
 
             Divider()
-            Text("Disclaimer (§ 2 StBerG): Non-binding mathematical simulation based on 2027 German tax parameters (§ 32b & § 34 EStG). Not tax or legal advice.")
+            Text(L("Hinweis (§ 2 StBerG): Unverbindliche Schätzung & Modellrechnung (2027). Keine Steuer-, Rechts- oder Abfindungsberatung. Keine rechtliche Haftung.", "Disclaimer (§ 2 StBerG): Non-binding estimate & simulation (2027). Not tax, legal, or severance advice. No legal liability."))
                 .font(.system(size: 8))
                 .foregroundStyle(.gray)
         }
@@ -5244,22 +5415,22 @@ private struct PDFTaxPageContent: View {
             }
 
             if !result.leverBars.isEmpty {
-                PDFSectionBox(title: L("Steuerersparnis je Hebel (Option A · Blau: 2027 Sofort, Grün: Okt. 2028)", "Tax Savings by Lever (Option A · Blue: 2027 Upfront, Green: Oct 2028)")) {
+                PDFSectionBox(title: L("Steuerersparnis-Realität: Normaljahr (blass) vs. Abfindungs-Extra / § 34 (kräftig)", "Tax Savings Reality: Normal Year (muted) vs. Severance Extra / § 34 (bright)")) {
                     Chart {
                         ForEach(result.leverBars) { bar in
-                            if bar.upfront2027Eur > 0 {
+                            if bar.mutedBaselineBarEur > 0 {
                                 BarMark(
-                                    x: .value("EUR", bar.upfront2027Eur),
+                                    x: .value("EUR", bar.mutedBaselineBarEur),
                                     y: .value("Lever", bar.lever.shortLabel)
                                 )
-                                .foregroundStyle(Color.blue)
+                                .foregroundStyle(bar.lever.baseColor.opacity(0.38))
                             }
-                            if bar.refund2028Eur > 0 {
+                            if bar.brightSeveranceExtraEur > 0 {
                                 BarMark(
-                                    x: .value("EUR", bar.refund2028Eur),
+                                    x: .value("EUR", bar.brightSeveranceExtraEur),
                                     y: .value("Lever", bar.lever.shortLabel)
                                 )
-                                .foregroundStyle(Color.green)
+                                .foregroundStyle(bar.lever.baseColor)
                             }
                         }
                     }
@@ -5301,7 +5472,7 @@ private struct PDFResultsChartsPageContent: View {
 
             HStack(spacing: 8) {
                 pdfDonutBox(
-                    title: "1. Employer Payroll (2027)",
+                    title: L("1. Sofort-Abrechnung AG (2027)", "1. Employer Payroll (2027)"),
                     netLabel: "2027 Net",
                     netVal: max(0, result.sofortNetto2027),
                     taxLabel: "Payroll Tax",
@@ -5605,45 +5776,53 @@ struct ShareSheet: UIViewControllerRepresentable {
 }
 
 
-// MARK: - Option A Stacked Bar Chart (2027 Upfront Payroll Blue + Oct 2028 Refund Green)
+// MARK: - Two-Tone Reality Bar Chart (Normal Year Baseline vs. Severance-Only Extra / § 34)
 
-struct OptionALeverBarChartCard: View {
+struct TwoToneLeverRealityBarChartCard: View {
     let bars: [LeverTaxSavingBar]
-    var embeddedInForm: Bool = false
 
     var body: some View {
-        let content = VStack(alignment: .leading, spacing: 8) {
-            if !embeddedInForm {
-                Text(L("Steuerersparnis je Hebel (Option A)", "Tax Savings by Lever (Option A)"))
-                    .font(.subheadline.weight(.semibold))
-            }
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L("Steuerersparnis: Normaljahr vs. Abfindungs-Extra", "Tax Savings: Normal Year vs. Severance Extra"))
+                .font(.subheadline.weight(.semibold))
+
+            Text(L("Vergleicht den tatsächlichen § 34-Effekt mit dem, was ohne Abfindung bei Ihrem regulären Jahresgehalt möglich wäre.",
+                   "Compares actual § 34 savings against what would be possible in a normal salary year without severance."))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
 
             HStack(spacing: 14) {
-                legendDot(color: .blue, text: L("2027 Sofort (LSt)", "2027 Upfront"))
-                legendDot(color: .green, text: L("Okt. 2028 Erstattung", "Oct 2028 Refund"))
+                HStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 2).fill(Color.blue.opacity(0.38)).frame(width: 10, height: 8)
+                    Text(L("Normaljahr (ohne Abfindung)", "Normal Year (no severance)")).foregroundStyle(.secondary)
+                }
+                HStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 2).fill(Color.blue).frame(width: 10, height: 8)
+                    Text(L("Extra durch Abfindung / § 34", "Extra via Severance / § 34")).foregroundStyle(.secondary)
+                }
                 Spacer()
             }
             .font(.caption2)
 
             Chart {
                 ForEach(bars) { bar in
-                    if bar.upfront2027Eur > 0 {
+                    if bar.mutedBaselineBarEur > 0 {
                         BarMark(
-                            x: .value("EUR", bar.upfront2027Eur),
+                            x: .value("EUR", bar.mutedBaselineBarEur),
                             y: .value("Hebel", bar.lever.shortLabel)
                         )
-                        .foregroundStyle(Color.blue)
+                        .foregroundStyle(bar.lever.baseColor.opacity(0.38))
                     }
-                    if bar.refund2028Eur > 0 {
+                    if bar.brightSeveranceExtraEur > 0 {
                         BarMark(
-                            x: .value("EUR", bar.refund2028Eur),
+                            x: .value("EUR", bar.brightSeveranceExtraEur),
                             y: .value("Hebel", bar.lever.shortLabel)
                         )
-                        .foregroundStyle(Color.green)
+                        .foregroundStyle(bar.lever.baseColor)
                     }
                 }
             }
-            .frame(height: CGFloat(max(95, bars.count * 36)))
+            .frame(height: CGFloat(max(95, bars.count * 38)))
             .chartXAxis {
                 AxisMarks(position: .bottom) { _ in
                     AxisGridLine()
@@ -5654,92 +5833,259 @@ struct OptionALeverBarChartCard: View {
             Divider()
 
             ForEach(bars) { bar in
-                HStack(spacing: 6) {
-                    Text(bar.lever.shortLabel)
-                        .font(.caption.weight(.semibold))
-                    if bar.skontoEur > 0.5 {
-                        Text("+\(eur(bar.skontoEur)) Skonto")
-                            .font(.caption2)
-                            .foregroundStyle(.mint)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Circle().fill(bar.lever.baseColor).frame(width: 7, height: 7)
+                        Text(bar.lever.shortLabel)
+                            .font(.caption.weight(.semibold))
+                        if bar.skontoEur > 0.5 {
+                            Text("+\(eur(bar.skontoEur)) Skonto")
+                                .font(.caption2)
+                                .foregroundStyle(.mint)
+                        }
+                        Spacer()
+                        Text("\(eur(bar.totalSeveranceYearSaved, showPlus: true)) (\(pct(bar.effectiveReturnPct)))")
+                            .font(.caption.bold().monospacedDigit())
+                            .foregroundStyle(.primary)
                     }
-                    Spacer()
-                    Text("\(eur(bar.totalTaxSaved, showPlus: true)) (\(pct(bar.effectiveReturnPct)))")
-                        .font(.caption.bold().monospacedDigit())
-                        .foregroundStyle(.primary)
+                    HStack(spacing: 6) {
+                        Text(L("Normaljahr: \(eur(bar.normalYearTaxSaved))", "Normal yr: \(eur(bar.normalYearTaxSaved))"))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Text("·").font(.caption2).foregroundStyle(.secondary)
+                        if bar.extraDeltaVsNormal >= -0.5 {
+                            Text(L("Abfindungs-Extra: \(eur(bar.brightSeveranceExtraEur, showPlus: true))",
+                                   "Severance extra: \(eur(bar.brightSeveranceExtraEur, showPlus: true))"))
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(bar.lever.baseColor)
+                        } else {
+                            Text(L("\(eur(bar.extraDeltaVsNormal)) vs. Normaljahr (1/5-Effekt)",
+                                   "\(eur(bar.extraDeltaVsNormal)) vs. normal yr (1/5 effect)"))
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                    .padding(.leading, 13)
                 }
             }
         }
+        .padding(10)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+}
 
-        if embeddedInForm {
-            content.padding(.vertical, 2)
-        } else {
-            content
-                .padding(10)
-                .background(Color(.secondarySystemGroupedBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+// MARK: - Interactive bAV Exact Cap Calculator Sheet (§ 3 Nr. 63 S. 1 + S. 3 EStG)
+
+struct BavCapCalculatorSheet: View {
+    let regularCap2027: Double
+    let perYear2027: Double
+    let onOpenInfo: () -> Void
+    let onApply: (_ serviceYears: Int, _ alreadyUsed2027: Double, _ applyToSlider: Bool) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var serviceYears: Int
+    @State private var alreadyUsed2027: Double
+
+    init(
+        initialServiceYears: Int,
+        initialAlreadyUsed2027: Double,
+        regularCap2027: Double,
+        perYear2027: Double,
+        onOpenInfo: @escaping () -> Void,
+        onApply: @escaping (_ serviceYears: Int, _ alreadyUsed2027: Double, _ applyToSlider: Bool) -> Void
+    ) {
+        self.regularCap2027 = regularCap2027
+        self.perYear2027 = perYear2027
+        self.onOpenInfo = onOpenInfo
+        self.onApply = onApply
+        self._serviceYears = State(initialValue: min(30, max(1, initialServiceYears)))
+        self._alreadyUsed2027 = State(initialValue: min(regularCap2027, max(0, initialAlreadyUsed2027)))
+    }
+
+    private var countedYears: Int { min(10, max(0, serviceYears)) }
+    private var vervielfaeltigungEur: Double { Double(countedYears) * perYear2027 }
+    private var restRegular2027: Double { max(0, regularCap2027 - alreadyUsed2027) }
+    private var exactMaxCap: Double { vervielfaeltigungEur + restRegular2027 }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Stepper(value: $serviceYears, in: 1...30) {
+                        HStack {
+                            Text(L("Betriebszugehörigkeit", "Years of Service"))
+                                .font(.subheadline.weight(.medium))
+                            Spacer()
+                            Text("\(serviceYears) \(L("J.", "yrs"))")
+                                .font(.subheadline.bold())
+                                .monospacedDigit()
+                        }
+                    }
+
+                    Text(L("Gesetzlich anrechenbar nach § 3 Nr. 63 S. 3 EStG: maximal 10 Dienstjahre (aktuell \(countedYears) J. berücksichtigt).",
+                           "Statutorily countable under § 3 Nr. 63 S. 3 EStG: max 10 years of service (currently \(countedYears) yrs counted)."))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    CompactSliderRow(
+                        title: L("Bereits genutzte bAV 2027", "Already Used bAV in 2027"),
+                        subtitle: L("Laufende AG-/AN-Beiträge 2027 nach § 3 Nr. 63 S. 1 (max. \(eur(regularCap2027)))",
+                                    "Ongoing 2027 employer/employee contributions under § 3 Nr. 63 S. 1 (max \(eur(regularCap2027)))"),
+                        selectedInfoTopic: .constant(nil),
+                        value: $alreadyUsed2027,
+                        range: 0...regularCap2027,
+                        step: 250
+                    )
+                } header: {
+                    Text(L("Ihre bAV-Daten (§ 3 Nr. 63 EStG · BBG-RV 106.200 €)", "Your bAV Data (§ 3 Nr. 63 EStG · BBG-RV 106,200 €)"))
+                        .font(.caption.weight(.semibold))
+                }
+
+                Section {
+                    capRow(L("Vervielfältigungsregel (\(countedYears) J. × \(eur(perYear2027)))", "Multiplier Rule (\(countedYears) yrs × \(eur(perYear2027)))"), eur(vervielfaeltigungEur), valueColor: .blue)
+                    capRow(L("Restrahmen 2027 (\(eur(regularCap2027)) − \(eur(alreadyUsed2027)))", "Remaining 2027 Cap (\(eur(regularCap2027)) − \(eur(alreadyUsed2027)))"), eur(restRegular2027))
+                    Divider()
+                    capRow(L("Exakter bAV-Höchstbetrag 2027", "Exact bAV Maximum Cap 2027"), eur(exactMaxCap), valueColor: .blue, bold: true)
+                } header: {
+                    Text(L("Berechnung Höchstbetrag (2027)", "Maximum Cap Breakdown (2027)")).font(.caption.weight(.semibold))
+                }
+
+                Section {
+                    Button {
+                        onApply(serviceYears, alreadyUsed2027, true)
+                    } label: {
+                        Label(L("Höchstbetrag (\(eur(exactMaxCap))) in bAV-Hebel übernehmen",
+                                "Apply Cap (\(eur(exactMaxCap))) to bAV Lever"), systemImage: "checkmark.circle.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .disabled(exactMaxCap <= 0)
+
+                    Button {
+                        onApply(serviceYears, alreadyUsed2027, false)
+                    } label: {
+                        Label(L("Nur Limit aktualisieren (Slider unverändert)",
+                                "Update Cap Only (Keep Slider Value)"), systemImage: "slider.horizontal.3")
+                            .font(.caption.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+
+                    Button {
+                        onOpenInfo()
+                    } label: {
+                        Label(L("Regeln zu § 3 Nr. 63 EStG lesen", "Read § 3 Nr. 63 EStG Rules"), systemImage: "questionmark.circle")
+                            .font(.caption.weight(.medium))
+                    }
+                } footer: {
+                    Text(L("Wichtig: bAV unterliegt im Ruhestand der nachgelagerten Besteuerung (§ 22 Nr. 5 EStG) sowie vollen GKV-/PV-Beiträgen oberhalb des Freibetrags.",
+                           "Note: bAV is subject to deferred taxation in retirement (§ 22 Nr. 5 EStG) plus full statutory GKV/PV contributions above the allowance."))
+                        .font(.caption2)
+                }
+            }
+            .navigationTitle(L("bAV-Höchstbetrag Rechner", "bAV Cap Calculator"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(L("Schließen", "Close")) { dismiss() }
+                }
+            }
         }
     }
 
-    private func legendDot(color: Color, text: String) -> some View {
-        HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 7, height: 7)
-            Text(text).foregroundStyle(.secondary)
+    private func capRow(_ left: String, _ right: String, valueColor: Color = .primary, bold: Bool = false) -> some View {
+        HStack {
+            Text(left)
+                .font(bold ? .caption.weight(.semibold) : .caption)
+                .foregroundStyle(bold ? .primary : .secondary)
+            Spacer()
+            Text(right)
+                .font(bold ? .subheadline.bold() : .caption.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(valueColor)
         }
     }
 }
 
-// MARK: - First-Launch § 2 StBerG Disclaimer Modal
+// MARK: - First-Launch Legal Disclaimer Modal (No Tax Advice, No Severance Recommendation, No Liability)
 
 struct FirstLaunchDisclaimerModal: View {
     @Binding var accepted: Bool
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack(spacing: 12) {
-                    Image(systemName: "scale.3d")
-                        .font(.largeTitle)
-                        .foregroundStyle(.blue)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("AbfindungsPilot 2027", "SeverancePilot 2027"))
-                            .font(.title3.bold())
-                        Text(L("Rechtlicher Hinweis (§ 2 StBerG)", "Legal Notice (§ 2 StBerG)"))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 12) {
+                        Image(systemName: "scale.3d")
+                            .font(.largeTitle)
+                            .foregroundStyle(.blue)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L("AbfindungsPilot 2027", "SeverancePilot 2027"))
+                                .font(.title3.bold())
+                            Text(L("Wichtiger rechtlicher Hinweis (§ 2 StBerG)", "Important Legal Notice (§ 2 StBerG)"))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
                     }
+
+                    Divider()
+
+                    disclaimerPoint(
+                        icon: "chart.bar.doc.horizontal",
+                        title: L("Nur unverbindliche Schätzung", "Non-Binding Estimate Only"),
+                        text: L("Alle Berechnungen sind rein mathematische Schätzungen und Modellrechnungen auf Basis der voraussichtlichen deutschen Steuer- und Sozialversicherungsgrößen für 2027.",
+                                "All figures are purely mathematical estimates and simulations based on projected 2027 German tax and social security parameters.")
+                    )
+
+                    disclaimerPoint(
+                        icon: "exclamationmark.shield",
+                        title: L("Keine Steuer-, Rechts- oder Abfindungsberatung", "No Tax, Legal, or Severance Advice"),
+                        text: L("Diese App stellt ausdrücklich keine Steuerberatung (§ 2 StBerG), keine Rechtsberatung und keine Empfehlung dar, ein Abfindungsangebot anzunehmen, abzulehnen oder bestimmte Kapitalmaßnahmen durchzuführen.",
+                                "This app explicitly does not constitute tax advice (§ 2 StBerG), legal advice, or any recommendation to accept or reject a severance offer or execute any financial measure.")
+                    )
+
+                    disclaimerPoint(
+                        icon: "hand.raised",
+                        title: L("Haftungsausschluss", "No Legal Liability"),
+                        text: L("Für die Richtigkeit, Vollständigkeit oder Aktualität der Ergebnisse sowie für individuelle Entscheidungen auf Basis dieser App wird keinerlei rechtliche Haftung übernommen. Konsultieren Sie vor Unterschrift stets einen Steuerberater oder Fachanwalt für Arbeitsrecht.",
+                                "No legal liability or warranty is assumed for the accuracy, completeness, or timeliness of results, nor for any personal decisions made based on this app. Always consult a certified tax advisor (Steuerberater) or employment lawyer before signing.")
+                    )
+
+                    Button {
+                        accepted = true
+                    } label: {
+                        Text(L("Verstanden & akzeptiert", "Understood & Accepted"))
+                            .font(.headline)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .padding(.top, 8)
                 }
-
-                Divider()
-
-                Text(L(
-                    "Diese App ist eine unverbindliche Modellrechnung auf Basis der voraussichtlichen deutschen Steuer- und Sozialversicherungsgrößen für 2027 (§§ 32a, 32b, 34, 10, 7g EStG, SGB III/V).",
-                    "This app provides non-binding financial simulations based on projected 2027 German tax and social security parameters (§§ 32a, 32b, 34, 10, 7g EStG, SGB III/V)."
-                ))
-                .font(.subheadline)
-
-                Text(L(
-                    "Die Ergebnisse stellen ausdrücklich keine Steuer-, Rechts- oder Anlageberatung im Sinne des Steuerberatungsgesetzes (§ 2 StBerG) dar. Vor Abschluss eines Aufhebungsvertrags oder einer Kapitalmaßnahme konsultieren Sie bitte einen Steuerberater oder Fachanwalt für Arbeitsrecht.",
-                    "Results explicitly do not constitute tax, legal, or investment advice under German law (§ 2 StBerG). Always consult a certified tax advisor (Steuerberater) or employment lawyer before signing a severance agreement."
-                ))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-
-                Spacer()
-
-                Button {
-                    accepted = true
-                } label: {
-                    Text(L("Verstanden & fortfahren", "Understood & Continue"))
-                        .font(.headline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                }
-                .buttonStyle(.borderedProminent)
+                .padding(22)
             }
-            .padding(24)
             .navigationBarTitleDisplayMode(.inline)
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.large, .medium])
+    }
+
+    private func disclaimerPoint(icon: String, title: String, text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.blue)
+                .frame(width: 22)
+                .padding(.top, 2)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                Text(text)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 
