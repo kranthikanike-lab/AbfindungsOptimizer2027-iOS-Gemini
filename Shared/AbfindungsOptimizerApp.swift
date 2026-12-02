@@ -2657,13 +2657,14 @@ struct InputsTabView: View {
                     Slider(
                         value: Binding(
                             get: { engine.result.effectiveAgFiktiv },
-                            set: { engine.input.agFiktivGehalt = $0 }
+                            set: { newVal in
+                                let autoVal = engine.autoAgFiktivPreview()
+                                engine.input.agFiktivGehalt = abs(newVal - autoVal) < 1 ? 0 : newVal
+                            }
                         ),
                         in: 30_000...200_000,
                         step: 2_500
                     )
-                    .controlSize(.small)
-                }
                 .padding(.vertical, 1)
 
                 HStack(spacing: 8) {
