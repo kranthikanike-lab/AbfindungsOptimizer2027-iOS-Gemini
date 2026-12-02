@@ -9,7 +9,7 @@ enum AppConfig {
     /// Set to `false` for Free v1.0 App Store submission (Tax, Runway, Switch show full-color bilingual Guide tabs).
     /// Set to `true` for full Pro TestFlight testing (all 5 interactive tabs, movable 5-lever stack, Option A chart, 5-lever Auto-Solver).
     static let enableProModules: Bool = true
-    static let appVersion: String = "v27.4.2"
+    static let appVersion: String = "v27.4.3"
 }
 
 // MARK: - App Entry Point (Every Fresh App Launch Disclaimer + Biometric Lock Gate)
@@ -624,6 +624,7 @@ final class TaxEngineHost: ObservableObject {
         } else {
             self.input = SimulationInput()
         }
+        enforceGuardrails()
         loadScenarios()
         recalculate()
     }
@@ -703,6 +704,9 @@ final class TaxEngineHost: ObservableObject {
         }
         if input.churchRate == 0 {
             input.churchTaxPartialRemission = false
+        }
+        if !input.hasSyncedNewJob2027 && input.neuesGehalt2027 != 0 {
+            input.neuesGehalt2027 = 0
         }
         let maxCap = effectiveBavMaxCap
         if input.bavAmount > maxCap {
@@ -910,6 +914,11 @@ final class TaxEngineHost: ObservableObject {
         let autoBase = max(inp.altesMonatsgehalt * 12.0, totalGross2027)
         let rounded = max(30_000, min(200_000, (autoBase / 2_500.0).rounded() * 2_500.0))
         return (rounded, true)
+    }
+
+    func autoAgFiktivPreview() -> Double {
+        let tl = compute2027Timeline(for: input, sprinter: input.turboEnabled)
+        return effectiveAgFiktiv(for: input, totalGross2027: tl.oldGross + tl.newGross).amount
     }
 
     private func calcUpfrontPayrollComponents(
@@ -2902,7 +2911,10 @@ struct InputsTabView: View {
                     Slider(
                         value: Binding(
                             get: { engine.result.effectiveAgFiktiv },
-                            set: { engine.input.agFiktivGehalt = $0 }
+                            set: { newVal in
+                                let autoVal = engine.autoAgFiktivPreview()
+                                engine.input.agFiktivGehalt = abs(newVal - autoVal) < 1 ? 0 : newVal
+                            }
                         ),
                         in: 30_000...200_000,
                         step: 2_500
@@ -2938,13 +2950,15 @@ struct InputsTabView: View {
                     )
                 } else {
                     CompactSliderRow(
-                        title: L("Zusätzl. Gehalt 2027 (Neu-Job)", "Extra 2027 Salary (New Job)"),
-                        subtitle: L("Zusätzliches 2027er Brutto aus neuem Job", "Additional 2027 gross from a new job"),
+                        title: L("Neues Monatsbrutto", "New Monthly Gross"),
+                        subtitle: L("Deaktiviert — oben erst Startmonat in 2027 wählen", "Deactivated — select a 2027 start month above to enable"),
                         selectedInfoTopic: $selectedInfoTopic,
-                        value: $engine.input.neuesGehalt2027,
-                        range: 0...150_000,
-                        step: 2_500
+                        value: .constant(0),
+                        range: 0...20_000,
+                        step: 250
                     )
+                    .disabled(true)
+                    .opacity(0.48)
                 }
 
                 Toggle(isOn: $engine.input.claimAlg1In2027) {
@@ -4578,7 +4592,7 @@ struct ReichweiteTabView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Binding var selectedInfoTopic: StatutoryTopic?
 
-    @State private var showParams: Bool = false
+    @State private var showParams: Bool = true
     @State private var showGkvExtraYieldSheet: Bool = false
     @State private var selectedPhaseX: Double?
 
@@ -5014,7 +5028,7 @@ struct JobSwitchTabView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Binding var selectedInfoTopic: StatutoryTopic?
 
-    @State private var showParams: Bool = false
+    @State private var showParams: Bool = true
 
     private var isWide: Bool { horizontalSizeClass == .regular }
 
