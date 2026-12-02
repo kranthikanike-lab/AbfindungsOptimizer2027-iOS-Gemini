@@ -7,7 +7,7 @@ import UIKit
 enum AppConfig {
     /// Set to `false` for Free v1.0 App Store submission (Tax, Runway, Switch show full-color bilingual Guide tabs).
     /// Flip to `true` to activate all 5 full interactive Pro modules (including movable 5-lever stack, Option A chart, 5-lever Auto-Solver, Runway & Switch simulators).
-    static let enableProModules: Bool = True
+    static let enableProModules: Bool = true
     static let appVersion: String = "v27.3.0-Pro"
 }
 
