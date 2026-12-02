@@ -8,7 +8,7 @@ enum AppConfig {
     /// Set to `false` for Free v1.0 App Store submission (Tax, Runway, Switch show full-color bilingual Guide tabs).
     /// Set to `true` for full Pro TestFlight testing (all 5 interactive tabs, movable 5-lever stack, Option A chart, 5-lever Auto-Solver).
     static let enableProModules: Bool = true
-    static let appVersion: String = "v27.4.0"
+    static let appVersion: String = "v27.4.1"
 }
 
 // MARK: - App Entry Point (Every Fresh App Launch Disclaimer + Biometric Lock Gate)
@@ -49,12 +49,9 @@ struct AbfindungsOptimizerApp: App {
                     isUnlocked = false
                 }
             }
-          .sheet(isPresented: $showLaunchDisclaimer) {
-                FirstLaunchDisclaimerModal(accepted: Binding(
-                    get: { !showLaunchDisclaimer },
-                    set: { if $0 { showLaunchDisclaimer = false } }
-                ))
-                .interactiveDismissDisabled(true)
+            .sheet(isPresented: $showLaunchDisclaimer) {
+                FirstLaunchDisclaimerModal(accepted: $showLaunchDisclaimer)
+                    .interactiveDismissDisabled(true)
             }
         }
     }
@@ -2259,6 +2256,17 @@ struct MainTabContainerView: View {
                             .font(.caption.weight(.semibold))
                     }
                 }
+                if iPadSidebarPane == .steuer {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            selectedInfoTopic = .solverModes
+                        } label: {
+                            Image(systemName: "info.circle")
+                                .foregroundStyle(.blue)
+                        }
+                        .accessibilityLabel("Tax Levers & Solver Info")
+                    }
+                }
             }
             .navigationSplitViewColumnWidth(min: 390, ideal: 425, max: 465)
         } detail: {
@@ -2348,7 +2356,7 @@ struct MainTabContainerView: View {
                 }
                 .navigationTitle(L("Steuer-Hebel", "Tax Levers"))
                 .navigationBarTitleDisplayMode(.large)
-                .toolbar { sharedToolbar(infoTopic: nil) }
+                .toolbar { sharedToolbar(infoTopic: .solverModes) }
             }
             .tabItem { Label(L("Steuer", "Tax"), systemImage: "wand.and.stars") }
             .tag(1)
@@ -3166,44 +3174,73 @@ struct TaxOptimizationTabView: View {
 
             if engine.input.taxOptimizationEnabled {
                 Section {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                        ForEach(SolverMode.allCases) { mode in
-                            let isSelected = engine.input.solverMode == mode
-                            Button {
-                                triggerLightHaptic()
-                                engine.input.solverMode = mode
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: mode.icon)
-                                        .font(.caption.weight(.semibold))
-                                    Text(mode.displayName)
-                                        .font(.caption.weight(.semibold))
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.85)
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 9)
-                                .padding(.horizontal, 8)
-                                .background(isSelected ? mode.tint.opacity(0.20) : Color.secondary.opacity(0.10))
-                                .foregroundStyle(isSelected ? mode.tint : .primary)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10)
-                                        .stroke(isSelected ? mode.tint : Color.clear, lineWidth: 1.5)
-                                )
-                                .clipShape(RoundedRectangle(cornerRadius: 10))
+                    DisclosureGroup(isExpanded: Binding(
+                        get: { engine.input.solverMode != .manual },
+                        set: { expanded in
+                            if !expanded {
+                                engine.input.solverMode = .manual
+                            } else if engine.input.solverMode == .manual {
+                                engine.input.solverMode = .optimal
                             }
-                            .buttonStyle(.plain)
                         }
-                    }
-                    .padding(.vertical, 2)
+                    )) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            LazyVGrid(
+                                columns: [
+                                    GridItem(.flexible(), spacing: 6),
+                                    GridItem(.flexible(), spacing: 6),
+                                    GridItem(.flexible(), spacing: 6)
+                                ],
+                                spacing: 6
+                            ) {
+                                ForEach(SolverMode.allCases) { mode in
+                                    let isSelected = engine.input.solverMode == mode
+                                    Button {
+                                        triggerLightHaptic()
+                                        engine.input.solverMode = mode
+                                    } label: {
+                                        HStack(spacing: 4) {
+                                            Image(systemName: mode.icon)
+                                                .font(.caption2.weight(.semibold))
+                                            Text(mode.displayName)
+                                                .font(.caption2.weight(.semibold))
+                                                .lineLimit(1)
+                                                .minimumScaleFactor(0.75)
+                                        }
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 6)
+                                        .padding(.horizontal, 5)
+                                        .background(isSelected ? mode.tint.opacity(0.20) : Color.secondary.opacity(0.10))
+                                        .foregroundStyle(isSelected ? mode.tint : .primary)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 8)
+                                                .stroke(isSelected ? mode.tint : Color.clear, lineWidth: 1.2)
+                                        )
+                                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.top, 4)
 
-                    Text(engine.input.solverMode.shortHint)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } header: {
-                    HStack(spacing: 4) {
-                        Text(L("Auto-Solver Modus (5 Hebel)", "Auto-Solver Mode (5 Levers)")).font(.caption.weight(.semibold))
-                        InfoIconButton(topic: .solverModes, selectedTopic: $selectedInfoTopic)
+                            Text(engine.input.solverMode.shortHint)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(L("Auto-Solver Modus", "Auto-Solver Mode"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            InfoIconButton(topic: .solverModes, selectedTopic: $selectedInfoTopic)
+                            Spacer(minLength: 4)
+                            Text(engine.input.solverMode.displayName)
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(engine.input.solverMode.tint.opacity(0.16), in: Capsule())
+                                .foregroundStyle(engine.input.solverMode.tint)
+                        }
                     }
                 }
 
