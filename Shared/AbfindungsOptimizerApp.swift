@@ -4309,15 +4309,9 @@ struct CollapsibleSprinterWaterfallCard: View {
                 .frame(height: 225)
             }
         }
-
-        if embeddedInDisclosure {
-            inner
-        } else {
-            inner
-                .padding(10)
-                .background(Color(.secondarySystemGroupedBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-        }
+        .padding(10)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 }
 
@@ -6097,9 +6091,15 @@ struct TwoToneLeverRealityBarChartCard: View {
                 }
             }
         }
-        .padding(10)
-        .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+
+        if embeddedInDisclosure {
+            inner
+        } else {
+            inner
+                .padding(10)
+                .background(Color(.secondarySystemGroupedBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+        }
     }
 }
 
