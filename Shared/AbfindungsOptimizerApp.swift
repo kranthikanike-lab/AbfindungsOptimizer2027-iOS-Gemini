@@ -1,6 +1,7 @@
 import SwiftUI
 import Charts
 import UIKit
+import LocalAuthentication
 
 // MARK: - App Config (Guideline 2.1 Safe Free v1.0 Flag)
 
@@ -6597,7 +6598,7 @@ struct FirstLaunchDisclaimerModal: View {
     }
 }
 
-import LocalAuthentication
+
 
 // MARK: - GKV Extra-Yield Add-On Modal (Runway · § 240 SGB V, § 10 SGB V, § 32b EStG, § 2 StBerG)
 
