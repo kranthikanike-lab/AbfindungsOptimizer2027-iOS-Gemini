@@ -3553,7 +3553,7 @@ struct DrvDeficitCalculatorSheet: View {
     }
 }
 
-// MARK: - Tab 3: Results (Decluttered: Collapsed Tables + Expand All, Active-Only 5-Lever Summary)
+// MARK: - Tab 3: Results (Combined Collapsible Tax Levers + Two-Tone Reality Chart, Collapsed Tables + Expand All)
 
 struct ResultsTabView: View {
     @EnvironmentObject var engine: TaxEngineHost
@@ -3638,29 +3638,41 @@ struct ResultsTabView: View {
                     )
                 }
 
-                // Active-only Tax Lever Summary Row
-                if engine.input.taxOptimizationEnabled && !activeLevers.isEmpty {
+                // Combined Collapsible Tax Lever Savings + Two-Tone Reality Bar Chart
+                if engine.input.taxOptimizationEnabled && (!activeLevers.isEmpty || (AppConfig.enableProModules && !engine.result.leverBars.isEmpty)) {
+                    let activeCount = !activeLevers.isEmpty ? activeLevers.count : engine.result.leverBars.count
                     DisclosureGroup(isExpanded: $showTaxLevers) {
-                        VStack(spacing: 6) {
-                            Divider().padding(.top, 4)
-                            ForEach(activeLevers, id: \.title) { lever in
-                                HStack {
-                                    Circle().fill(lever.color).frame(width: 7, height: 7)
-                                    Text(lever.title)
-                                        .font(.caption.weight(.medium))
-                                    Spacer()
-                                    Text("\(eur(lever.amount, showPlus: true)) (\(pct(lever.pctVal)))")
-                                        .font(.caption.bold())
-                                        .monospacedDigit()
-                                        .foregroundStyle(lever.color)
+                        VStack(spacing: 10) {
+                            if !activeLevers.isEmpty {
+                                Divider().padding(.top, 4)
+                                VStack(spacing: 6) {
+                                    ForEach(activeLevers, id: \.title) { lever in
+                                        HStack {
+                                            Circle().fill(lever.color).frame(width: 7, height: 7)
+                                            Text(lever.title)
+                                                .font(.caption.weight(.medium))
+                                            Spacer()
+                                            Text("\(eur(lever.amount, showPlus: true)) (\(pct(lever.pctVal)))")
+                                                .font(.caption.bold())
+                                                .monospacedDigit()
+                                                .foregroundStyle(lever.color)
+                                        }
+                                    }
                                 }
+                            }
+
+                            if AppConfig.enableProModules && !engine.result.leverBars.isEmpty {
+                                Divider()
+                                TwoToneLeverRealityBarChartCard(bars: engine.result.leverBars, embeddedInDisclosure: true)
                             }
                         }
                     } label: {
                         HStack(spacing: 6) {
-                            Text(L("Steuer-Hebel Ersparnis (\(activeLevers.count) aktiv)", "Tax Lever Savings (\(activeLevers.count) active)"))
+                            Text(L("Steuer-Hebel Ersparnis (\(activeCount) aktiv)", "Tax Lever Savings (\(activeCount) active)"))
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.primary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
                             Spacer()
                             Text(eur(engine.result.totalLeverSavings, showPlus: true))
                                 .font(.subheadline.bold())
@@ -3671,10 +3683,6 @@ struct ResultsTabView: View {
                     .padding(10)
                     .background(Color(.secondarySystemGroupedBackground))
                     .clipShape(RoundedRectangle(cornerRadius: 12))
-                }
-
-                if AppConfig.enableProModules && !engine.result.leverBars.isEmpty {
-                    TwoToneLeverRealityBarChartCard(bars: engine.result.leverBars)
                 }
 
                 if !isWide {
@@ -4118,9 +4126,15 @@ struct CollapsibleSprinterWaterfallCard: View {
                 .frame(height: 225)
             }
         }
-        .padding(10)
-        .background(Color(.secondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+
+        if embeddedInDisclosure {
+            inner
+        } else {
+            inner
+                .padding(10)
+                .background(Color(.secondarySystemGroupedBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+        }
     }
 }
 
@@ -5780,9 +5794,10 @@ struct ShareSheet: UIViewControllerRepresentable {
 
 struct TwoToneLeverRealityBarChartCard: View {
     let bars: [LeverTaxSavingBar]
+    var embeddedInDisclosure: Bool = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let inner = VStack(alignment: .leading, spacing: 8) {
             Text(L("Steuerersparnis: Normaljahr vs. Abfindungs-Extra", "Tax Savings: Normal Year vs. Severance Extra"))
                 .font(.subheadline.weight(.semibold))
 
