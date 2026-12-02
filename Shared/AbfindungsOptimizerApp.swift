@@ -50,7 +50,7 @@ struct AbfindungsOptimizerApp: App {
                     isUnlocked = false
                 }
             }
-           .sheet(isPresented: $showLaunchDisclaimer) {
+            .sheet(isPresented: $showLaunchDisclaimer) {
                 FirstLaunchDisclaimerModal(accepted: Binding(
                     get: { !showLaunchDisclaimer },
                     set: { if $0 { showLaunchDisclaimer = false } }
@@ -59,9 +59,7 @@ struct AbfindungsOptimizerApp: App {
             }
         }
     }
-
-
-// MARK: - Haptics & Adaptive Severance Curve
+}
 
 // MARK: - Haptics & Adaptive Severance Curve
 
@@ -6596,8 +6594,7 @@ struct FirstLaunchDisclaimerModal: View {
             }
         }
     }
-
-
+}
 
 
 // MARK: - GKV Extra-Yield Add-On Modal (Runway · § 240 SGB V, § 10 SGB V, § 32b EStG, § 2 StBerG)
