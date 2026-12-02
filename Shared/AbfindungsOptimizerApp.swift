@@ -49,9 +49,13 @@ struct AbfindungsOptimizerApp: App {
                     isUnlocked = false
                 }
             }
-            .sheet(isPresented: $showLaunchDisclaimer) {
-                FirstLaunchDisclaimerModal(accepted: $showLaunchDisclaimer)
-                    .interactiveDismissDisabled(true)
+            ..sheet(isPresented: $showLaunchDisclaimer) {
+                FirstLaunchDisclaimerModal(accepted: Binding(
+                    get: { !showLaunchDisclaimer },
+                    set: { if $0 { showLaunchDisclaimer = false } }
+                ))
+                .interactiveDismissDisabled(true)
+            }
             }
         }
     }
