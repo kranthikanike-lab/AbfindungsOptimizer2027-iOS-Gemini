@@ -21,12 +21,11 @@ enum AppLanguage: String, CaseIterable, Identifiable {
     }
 }
 
-@Observable
-final class LocalizationManager {
+final class LocalizationManager: ObservableObject {
     static let shared = LocalizationManager()
     private static let key = "app_language"
 
-    var language: AppLanguage {
+    @Published var language: AppLanguage {
         didSet {
             UserDefaults.standard.set(language.rawValue, forKey: Self.key)
         }
@@ -49,53 +48,10 @@ final class LocalizationManager {
         language == .de ? de : en
     }
 
-    func eur(_ value: Double, signed: Bool = false) -> String {
-        let nf = NumberFormatter()
-        nf.numberStyle = .decimal
-        nf.maximumFractionDigits = 0
-        nf.minimumFractionDigits = 0
-        nf.locale = language.locale
-        let absFormatted = nf.string(from: NSNumber(value: abs(value).rounded())) ?? "\(Int(abs(value).rounded()))"
-        if value < -0.5 {
-            return "-\(absFormatted) €"
-        } else if signed && value > 0.5 {
-            return "+\(absFormatted) €"
-        } else {
-            return "\(absFormatted) €"
-        }
-    }
-
-    func pct(_ value: Double, decimals: Int = 1, signed: Bool = false) -> String {
-        let nf = NumberFormatter()
-        nf.numberStyle = .decimal
-        nf.maximumFractionDigits = decimals
-        nf.minimumFractionDigits = decimals
-        nf.locale = language.locale
-        let formatted = nf.string(from: NSNumber(value: abs(value))) ?? String(format: "%.\(decimals)f", abs(value))
-        let space = language == .de ? " " : ""
-        if value < -0.001 {
-            return "-\(formatted)\(space)%"
-        } else if signed && value > 0.001 {
-            return "+\(formatted)\(space)%"
-        } else {
-            return "\(formatted)\(space)%"
-        }
-    }
-
-    func num(_ value: Double, decimals: Int = 1) -> String {
-        let nf = NumberFormatter()
-        nf.numberStyle = .decimal
-        nf.maximumFractionDigits = decimals
-        nf.minimumFractionDigits = decimals
-        nf.locale = language.locale
-        return nf.string(from: NSNumber(value: value)) ?? String(format: "%.\(decimals)f", value)
-    }
-
-    func monthShort(_ month: Int) -> String {
-        let deMonths = ["", "Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"]
-        let enMonths = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-        guard (1...12).contains(month) else { return "" }
-        return language == .de ? deMonths[month] : enMonths[month]
+    func monthNames() -> [String] {
+        language == .de
+            ? ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"]
+            : ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
     }
 }
 
@@ -103,10 +59,41 @@ func L(_ de: String, _ en: String) -> String {
     LocalizationManager.shared.t(de, en)
 }
 
-func eur(_ value: Double, signed: Bool = false) -> String {
-    LocalizationManager.shared.eur(value, signed: signed)
+func eur(_ value: Double, showPlus: Bool = false) -> String {
+    let nf = NumberFormatter()
+    nf.numberStyle = .decimal
+    nf.locale = LocalizationManager.shared.language.locale
+    nf.maximumFractionDigits = 0
+    let absStr = nf.string(from: NSNumber(value: abs(value).rounded())) ?? "0"
+    if value < -0.5 { return "-\(absStr) €" }
+    if showPlus && value > 0.5 { return "+\(absStr) €" }
+    return "\(absStr) €"
 }
 
-func pct(_ value: Double, decimals: Int = 1, signed: Bool = false) -> String {
-    LocalizationManager.shared.pct(value, decimals: decimals, signed: signed)
+func pct(_ value: Double) -> String {
+    let nf = NumberFormatter()
+    nf.numberStyle = .decimal
+    nf.locale = LocalizationManager.shared.language.locale
+    nf.minimumFractionDigits = 1
+    nf.maximumFractionDigits = 1
+    let str = nf.string(from: NSNumber(value: value)) ?? String(format: "%.1f", value)
+    return LocalizationManager.shared.isGerman ? "\(str) %" : "\(str)%"
+}
+
+func dec1(_ value: Double) -> String {
+    let nf = NumberFormatter()
+    nf.numberStyle = .decimal
+    nf.locale = LocalizationManager.shared.language.locale
+    nf.minimumFractionDigits = 1
+    nf.maximumFractionDigits = 1
+    return nf.string(from: NSNumber(value: value)) ?? String(format: "%.1f", value)
+}
+
+func dec2(_ value: Double) -> String {
+    let nf = NumberFormatter()
+    nf.numberStyle = .decimal
+    nf.locale = LocalizationManager.shared.language.locale
+    nf.minimumFractionDigits = 2
+    nf.maximumFractionDigits = 2
+    return nf.string(from: NSNumber(value: value)) ?? String(format: "%.2f", value)
 }
