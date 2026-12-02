@@ -49,17 +49,18 @@ struct AbfindungsOptimizerApp: App {
                     isUnlocked = false
                 }
             }
-            ..sheet(isPresented: $showLaunchDisclaimer) {
+           .sheet(isPresented: $showLaunchDisclaimer) {
                 FirstLaunchDisclaimerModal(accepted: Binding(
                     get: { !showLaunchDisclaimer },
                     set: { if $0 { showLaunchDisclaimer = false } }
                 ))
                 .interactiveDismissDisabled(true)
             }
-            }
         }
     }
 }
+
+// MARK: - Haptics & Adaptive Severance Curve
 
 // MARK: - Haptics & Adaptive Severance Curve
 
