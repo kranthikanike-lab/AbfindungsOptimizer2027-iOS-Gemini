@@ -13,6 +13,7 @@ targets:
       path: Info.plist
       properties:
         CFBundleDisplayName: AbfindungsPilot
+        NSFaceIDUsageDescription: "Face ID schützt Ihre Gehalts- und Abfindungsdaten lokal auf diesem Gerät."
         CFBundleDevelopmentRegion: de
         CFBundleLocalizations:
           - de
