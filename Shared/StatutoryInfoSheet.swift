@@ -76,8 +76,8 @@ struct StatutoryInfoSheetView: View {
                       "2027 Basic Allowance: 12,564 € (Single) / 25,128 € (Splitting); 42% bracket from 70,600 € taxable income, 45% from 285,000 €."),
                     L("Sozialversicherung 2027: BBG-RV 106.200 €/Jahr, BBG-KV/PV 76.500 €/Jahr, AN-Pauschbetrag 1.430 €, Soli-Freigrenze 19.450 € ESt.",
                       "2027 Social Security: Pension cap (BBG-RV) 106,200 €/yr, Health/Care cap (BBG-KV) 76,500 €/yr, flat work deduction 1,430 €, Soli threshold 19,450 € income tax."),
-                    L("Fünftelregelung (§ 34 EStG): Seit 2025 nicht mehr über die Lohnsteuerabrechnung des Arbeitgebers, sondern erst in der Einkommensteuererklärung 2027 (Erstattung typischerweise Okt. 2028).",
-                      "One-Fifth Rule (§ 34 EStG): No longer applied in employer payroll; claimed via your 2027 income tax return (refund typically arrives Oct 2028)."),
+                    L("Fünftelregelung (§ 34 EStG): Seit 2025 nicht mehr über die Lohnsteuerabrechnung des Arbeitgebers, sondern erst in der Einkommensteuererklärung 2027 (Erstattung geschätzt ca. Dez. 2028 — je nach Abgabe und Finanzamt auch früher in 2028 oder erst in 2029 möglich).",
+                      "One-Fifth Rule (§ 34 EStG): No longer applied in employer payroll; claimed via your 2027 income tax return (refund estimated ~Dec 2028 — depending on filing date and tax office processing, it may arrive earlier in 2028 or slip into 2029)."),
                     L("§ 32b EStG Progressionsvorbehalt: Steuerfreies ALG 1 in 2027 erhöht den persönlichen Steuersatz auf das übrige Einkommen und die Abfindung.",
                       "§ 32b EStG Progression Clause: Tax-free ALG 1 in 2027 increases your effective tax rate on remaining income and severance.")
                 ]
@@ -94,8 +94,8 @@ struct StatutoryInfoSheetView: View {
                       "To withhold payroll tax on a one-off payment (severance), your employer estimates your projected 2027 annual salary."),
                     L("Im Auto-Modus nutzt die App das Maximum aus Ihrem regulären 12-Monats-Gehalt und dem 2027er Gesamtbrutto (auf 2.500 € gerundet).",
                       "In Auto mode, the app uses the higher of your nominal 12-month salary and your actual 2027 gross salary (rounded to 2,500 €)."),
-                    L("Wichtig: Ein höherer LSt-Einbehalt mindert nur das Sofort-Netto 2027 — die endgültige Steuerlast 2028 bleibt unverändert und fließt als höhere FA-Erstattung zurück.",
-                      "Important: Higher payroll withholding only reduces 2027 immediate net — your final 2028 tax bill stays identical and comes back as a larger tax refund.")
+                    L("Wichtig: Ein höherer LSt-Einbehalt mindert nur das Sofort-Netto 2027 — die endgültige Steuerlast bleibt unverändert und fließt als höhere FA-Erstattung zurück.",
+                      "Important: Higher payroll withholding only reduces 2027 immediate net — your final tax bill stays identical and comes back as a larger tax refund.")
                 ]
             )
 
@@ -184,8 +184,8 @@ struct StatutoryInfoSheetView: View {
                 icon: "wand.and.stars",
                 tint: .purple,
                 bullets: [
-                    L("Auto-Solver Modi: „Manuell“ gibt volle Einzelkontrolle. „Liquidität“ maximiert Bank-Cash ohne Rentenbindung (KV/PV zuerst, Rest per Rürup-Sweet-Spot). „Optimal-Netto“ kombiniert bAV, KV/PV, Rürup & PV-IAB (§ 7g). „Altersvorsorge“ nutzt bAV, 30.000 € DRV V0210, KV/PV & Rürup (0 € PV-IAB). „Eigene Priorität“ arbeitet Ihre 5 Karten exakt von #1 bis #5 ab.",
-                      "Auto-Solver Modes: Manual gives full individual control. Liquidity maximizes bank cash without pension lock-up (KV/PV first, remaining gap via Rürup sweet-spot). Optimal Net combines bAV, KV/PV, Rürup & PV-IAB (§ 7g). Retirement combines bAV, 30,000 € DRV V0210, KV/PV & Rürup (0 € PV-IAB). Custom Priority allocates strictly in your #1 → #5 card order."),
+                    L("Auto-Solver Modi: „Manuell“ gibt volle Einzelkontrolle. „Liquidität“ maximiert Bank-Liquidität ohne Rentenbindung (KV/PV zuerst, Rest per Rürup-Sweet-Spot). „Optimal-Netto“ kombiniert bAV, KV/PV, Rürup & PV-IAB (§ 7g). „Altersvorsorge“ nutzt bAV, 30.000 € DRV V0210, KV/PV & Rürup (0 € PV-IAB). „Eigene Priorität“ arbeitet Ihre 5 Karten exakt von #1 bis #5 ab.",
+                      "Auto-Solver Modes: Manual gives full individual control. Liquidity maximizes bank liquidity without pension lock-up (KV/PV first, remaining gap via Rürup sweet-spot). Optimal Net combines bAV, KV/PV, Rürup & PV-IAB (§ 7g). Retirement combines bAV, 30,000 € DRV V0210, KV/PV & Rürup (0 € PV-IAB). Custom Priority allocates strictly in your #1 → #5 card order."),
                     L("1. bAV-Umwandlung (§ 3 Nr. 63 EStG): Bis zu 50.976 € (2027, max. 10 Dienstjahre + Restrahmen) steuerfrei aus der Abfindung umwandeln. Spart sofort 2027er Lohnsteuer; im Ruhestand nachgelagerte Besteuerung (§ 22 Nr. 5 EStG) & ggf. KV/PV.",
                       "1. bAV Conversion (§ 3 Nr. 63 EStG): Convert up to 50,976 € (2027, max 10 service years + remaining cap) tax-free from severance. Saves 2027 payroll tax immediately; deferred taxation (§ 22 Nr. 5 EStG) & potential GKV/PV in retirement."),
                     L("2. KV/PV-Vorauszahlung (§ 10 Abs. 1 Nr. 3 S. 5 EStG): Bis zu 3 Jahresbeiträge vor dem 22.12.2027 absetzbar — nur für Selbstzahler (Freiwillig GKV: 96 % absetzbar; PKV: ca. 80 % Basisanteil + bis 4 % Skonto). Bei Pflicht-GKV nicht möglich.",
@@ -256,7 +256,7 @@ struct StatutoryInfoSheetView: View {
                 bullets: [
                     L("Für geplante gewerbliche PV-Direktinvestments können bis zu 50 % der voraussichtlichen Anschaffungskosten (max. 200.000 € IAB) gewinnmindernd im Jahr 2027 abgezogen werden.",
                       "For planned commercial solar investments, up to 50% of projected acquisition costs (max 200,000 € IAB) can be deducted in 2027."),
-                    L("Der IAB verursacht in 2027 zunächst 0 € Barabfluss, muss aber innerhalb von 3 Jahren durch tatsächlichen Kauf realisiert werden — sonst erfolgt eine rückwirkende Verzinsung und Rückzahlung.",
+                    L("Der IAB verursacht in 2027 zunächst 0 € Liquiditätsabfluss, muss aber innerhalb von 3 Jahren durch tatsächlichen Kauf realisiert werden — sonst erfolgt eine rückwirkende Verzinsung und Rückzahlung.",
                       "The IAB requires 0 € cash outflow in 2027, but the actual purchase must occur within 3 years—otherwise the tax benefit is reversed with statutory interest.")
                 ]
             )
@@ -279,15 +279,15 @@ struct StatutoryInfoSheetView: View {
 
         case .liquidityTimeline:
             return StatutoryInfoContent(
-                title: L("Abfindung: Bar-Brutto → Bar-Netto", "Severance: Cash Gross → Cash Net"),
-                subtitle: L("Zweistufiger Cash-Zufluss 2027 & Okt. 2028", "Two-stage cash inflow in 2027 & Oct 2028"),
+                title: L("Abfindung: Brutto-Auszahlung → Netto-Auszahlung", "Severance: Gross Payout → Net Payout"),
+                subtitle: L("Zweistufiger Zufluss 2027 & ca. Dez. 2028", "Two-stage inflow in 2027 & ~Dec 2028"),
                 icon: "chart.bar.fill",
                 tint: .blue,
                 bullets: [
                     L("Stufe 1 (2027): Auszahlung des Sofort-Nettos nach Lohnsteuerabzug durch den Arbeitgeber (ohne Fünftelregelung).",
                       "Stage 1 (2027): Immediate net payout after employer payroll tax withholding (without One-Fifth Rule)."),
-                    L("Stufe 2 (Okt. 2028): Nach Abgabe der Steuererklärung 2027 erstattet das Finanzamt den § 34-Vorteil sowie Effekte aus Steuer-Hebeln.",
-                      "Stage 2 (Oct 2028): After filing your 2027 tax return, the tax office refunds the § 34 benefit and tax-lever savings.")
+                    L("Stufe 2 (ca. Dez. 2028 · Schätzwert): Nach Abgabe der Steuererklärung 2027 erstattet das Finanzamt den § 34-Vorteil sowie Effekte aus Steuer-Hebeln. Je nach Finanzamt auch früher in 2028 oder erst in 2029 möglich.",
+                      "Stage 2 (~Dec 2028 · Estimate): After filing your 2027 tax return, the tax office refunds the § 34 benefit and tax-lever savings. Depending on processing times, it may arrive earlier in 2028 or slip into 2029.")
                 ]
             )
 
@@ -352,14 +352,14 @@ struct StatutoryInfoSheetView: View {
         case .reichweiteOverview:
             return StatutoryInfoContent(
                 title: L("Reichweite & Cash-Burn", "Runway & Cash-Burn"),
-                subtitle: L("Wie lange reicht Ihr Kapital ohne neuen Job?", "How long does your cash last without a new job?"),
+                subtitle: L("Wie lange reicht Ihr Kapital ohne neuen Job?", "How long does your liquidity last without a new job?"),
                 icon: "hourglass",
                 tint: .teal,
                 bullets: [
-                    L("Simuliert Monat für Monat Ihren realen Kontostand inklusive monatlicher Netto-Ausgaben, Tag-0-Abfluss, ALG 1, GKV nach ALG 1 und der FA-Erstattung im Oktober 2028.",
-                      "Simulates your month-by-month bank balance including monthly net expenses, Day-0 outflow, ALG 1, post-ALG 1 health insurance, and the October 2028 tax refund."),
+                    L("Simuliert Monat für Monat Ihren realen Kontostand inklusive monatlicher Netto-Ausgaben, Tag-0-Abfluss, ALG 1, GKV nach ALG 1 und der geschätzten FA-Erstattung (ca. Dez. 2028; tatsächlicher Eingang kann früher in 2028 oder erst in 2029 erfolgen).",
+                      "Simulates your month-by-month bank balance including monthly net expenses, Day-0 outflow, ALG 1, post-ALG 1 health insurance, and the estimated tax refund (~Dec 2028; actual payout may arrive earlier in 2028 or slip into 2029)."),
                     L("Nutzen Sie den interaktiven Verlaufsgrafen (Antippen/Ziehen), um Ihren exakten Kontostand für jeden einzelnen Monat abzulesen.",
-                      "Scrub the interactive trajectory chart (tap & drag) to inspect your exact cash balance for any month.")
+                      "Scrub the interactive trajectory chart (tap & drag) to inspect your exact balance for any month.")
                 ]
             )
 
@@ -374,8 +374,8 @@ struct StatutoryInfoSheetView: View {
                       "Standard: Salary during notice period → ALG 1 → Privateer phase (monthly expenses + health insurance)."),
                     L("Sprinter: Ruhens-/Sperrzeit aus Abfindung überbrückt → verkürztes ALG 1 (bei Sperrzeit) → Privatier-Phase.",
                       "Sprinter: Waiting/suspension period bridged from severance → reduced ALG 1 (if suspended) → Privateer phase."),
-                    L("Okt.-2028-Brücke: Prüft, ob Ihr Kontostand vor Eingang der Finanzamt-Erstattung jederzeit positiv bleibt.",
-                      "Oct 2028 Bridge: Checks whether your bank balance stays positive before the tax refund arrives.")
+                    L("Dez.-2028-Brücke: Prüft, ob Ihr Kontostand vor dem geschätzten Eingang der Finanzamt-Erstattung (ca. Dez. 2028) jederzeit positiv bleibt.",
+                      "~Dec 2028 Bridge: Checks whether your bank balance stays positive before the estimated tax refund (~Dec 2028) arrives.")
                 ]
             )
 
@@ -456,3 +456,4 @@ struct StatutoryInfoSheetView: View {
         .presentationDetents([.medium, .large])
     }
 }
+
