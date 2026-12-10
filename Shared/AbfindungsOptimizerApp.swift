@@ -9,7 +9,7 @@ enum AppConfig {
     /// Set to `false` for Free v1.0 App Store submission (Tax, Runway, Switch show full-color bilingual Guide tabs).
     /// Set to `true` for full Pro TestFlight testing (all 5 interactive tabs, movable 5-lever stack, Option A chart, 5-lever Auto-Solver).
     static let enableProModules: Bool = true
-    static let appVersion: String = "v27.4.8"
+    static let appVersion: String = "v27.4.9"
 }
 
 // MARK: - App Entry Point (Every Fresh App Launch Disclaimer + Biometric Lock Gate)
@@ -66,6 +66,24 @@ struct AbfindungsOptimizerApp: App {
 private func triggerLightHaptic() {
     let gen = UIImpactFeedbackGenerator(style: .light)
     gen.impactOccurred()
+}
+
+private func compactK(_ value: Double, showPlus: Bool = false) -> String {
+    let absVal = abs(value)
+    let sign: String = value < -0.5 ? "−" : (showPlus && value > 0.5 ? "+" : "")
+    if absVal < 1_000 {
+        return "\(sign)\(Int(absVal.rounded()))"
+    }
+    let k = absVal / 1_000.0
+    if k >= 100.0 {
+        return "\(sign)\(Int(k.rounded()))k"
+    }
+    let rounded1 = (k * 10.0).rounded() / 10.0
+    if abs(rounded1 - rounded1.rounded()) < 0.05 {
+        return "\(sign)\(Int(rounded1.rounded()))k"
+    }
+    let dec = dec1(rounded1)
+    return "\(sign)\(dec)k"
 }
 
 private enum AdaptiveAbfindungCurve {
@@ -356,7 +374,7 @@ struct SimulationInput: Codable, Equatable {
     // Section B: Tax Optimization Levers (5 Levers)
     var taxOptimizationEnabled: Bool = false
     var solverMode: SolverMode = .manual
-    var leverOrder: [TaxLeverKind] = [.bav, .kvPrepay, .ruerup, .drv, .pvIab]
+    var leverOrder: [TaxLeverKind] = [.kvPrepay, .bav, .ruerup, .drv, .pvIab]
     var bavServiceYears: Int = 10
     var bavAlreadyUsed2027: Double = 0
     var bavAmount: Double = 0
@@ -417,7 +435,7 @@ struct SimulationInput: Codable, Equatable {
 
         taxOptimizationEnabled = try c.decodeIfPresent(Bool.self, forKey: .taxOptimizationEnabled) ?? false
         solverMode = try c.decodeIfPresent(SolverMode.self, forKey: .solverMode) ?? .manual
-        leverOrder = try c.decodeIfPresent([TaxLeverKind].self, forKey: .leverOrder) ?? [.bav, .kvPrepay, .ruerup, .drv, .pvIab]
+        leverOrder = try c.decodeIfPresent([TaxLeverKind].self, forKey: .leverOrder) ?? [.kvPrepay, .bav, .ruerup, .drv, .pvIab]
         bavServiceYears = try c.decodeIfPresent(Int.self, forKey: .bavServiceYears) ?? 10
         bavAlreadyUsed2027 = try c.decodeIfPresent(Double.self, forKey: .bavAlreadyUsed2027) ?? 0
         bavAmount = try c.decodeIfPresent(Double.self, forKey: .bavAmount) ?? 0
@@ -548,6 +566,8 @@ struct SimulationResult {
     var kinderFreibetragWon: Bool = false
     var churchTaxRemissionSaved: Double = 0
     var werbungskostenSaved: Double = 0
+    var marginalNext10kNet: Double = 0
+    var marginalNext10kTaxRatePct: Double = 0
 
     // Effective Levers & Savings (5 Levers)
     var solvedBav: Double = 0
@@ -659,7 +679,7 @@ final class TaxEngineHost: ObservableObject {
     private let b2Single: Double = 18_000
     private let b3Single: Double = 70_600
     private let b4Single: Double = 285_000
-    private let solzFreigrenzeSingle: Double = 19_450
+    private let solzFreigrenzeSingle: Double = 20_350
     private let anPauschbetrag: Double = 1_430
     private let bbgRvYear: Double = 106_200
     private let bbgKvYear: Double = 76_500
@@ -1530,12 +1550,27 @@ final class TaxEngineHost: ObservableObject {
             r.werbungskostenSaved = max(0, taxNoExtraWk - taxFinalObj.totalTax)
         }
 
-        r.finanzamtRefundOct2028 = (taxPaidOnBasePayroll + r.salaryLohnsteuerRefund2028 + upfrontTax) - taxFinalObj.totalTax
+        // Option 1: Top-level metrics stay strictly Abfindung-only (partial-year salary LSt refund is isolated in Tables 2 & 3, Runway & Switch).
+        r.finanzamtRefundOct2028 = (taxPaidOnBasePayroll + upfrontTax) - taxFinalObj.totalTax
         r.barNettoAbfindung = r.sofortNetto2027 + r.finanzamtRefundOct2028
         r.optimalNettoTotal = effectiveAbf - abfTaxFinal
 
+        // Marginal Net Check: next +10,000 € gross severance under all currently active inputs & levers
+        let taxPlus10k = calcTotalTaxWithKinder(
+            rawBaseZve: rawBaseWithLevers,
+            abfindung: taxableAbfFinal + 10_000,
+            progressionIncome: r.alg1Ersatzleistung2027,
+            isSplitting: input.isSplitting,
+            churchRate: input.churchRate,
+            churchRemission50: input.churchTaxPartialRemission,
+            kinderZahl: input.kinderZahl
+        ).totalTax
+        let extraTax10k = max(0, taxPlus10k - taxFinalObj.totalTax)
+        r.marginalNext10kNet = max(0, 10_000 - extraTax10k)
+        r.marginalNext10kTaxRatePct = (extraTax10k / 10_000.0) * 100.0
+
         r.kontoCashEnd2027 = r.sofortNetto2027 + r.netSalary2027 + r.alg1Ersatzleistung2027 - effRuerup - ruhensGkvTotal - kvPrep.cashOut2027
-        r.endLiquidity2028 = r.kontoCashEnd2027 + r.finanzamtRefundOct2028
+        r.endLiquidity2028 = r.kontoCashEnd2027 + r.finanzamtRefundOct2028 + r.salaryLohnsteuerRefund2028
 
         // Marginal Savings per Lever
         let upfrontNoBav = calcUpfrontPayrollTax(
@@ -2880,6 +2915,8 @@ struct StickyKPIBar: View {
                 .foregroundStyle(color)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
+                .contentTransition(.numericText())
+                .animation(.snappy(duration: 0.2), value: value)
         }
         .frame(maxWidth: .infinity)
     }
@@ -4159,6 +4196,8 @@ struct ResultsTabView: View {
                             sofort27: engine.result.sofortNetto2027,
                             faOkt28: max(0, engine.result.finanzamtRefundOct2028),
                             barNetto: engine.result.barNettoAbfindung,
+                            marginalNext10kNet: engine.result.marginalNext10kNet,
+                            marginalNext10kTaxRatePct: engine.result.marginalNext10kTaxRatePct,
                             selectedInfoTopic: $selectedInfoTopic
                         )
                     }
@@ -4175,6 +4214,8 @@ struct ResultsTabView: View {
                         sofort27: engine.result.sofortNetto2027,
                         faOkt28: max(0, engine.result.finanzamtRefundOct2028),
                         barNetto: engine.result.barNettoAbfindung,
+                        marginalNext10kNet: engine.result.marginalNext10kNet,
+                        marginalNext10kTaxRatePct: engine.result.marginalNext10kTaxRatePct,
                         selectedInfoTopic: $selectedInfoTopic
                     )
                 }
@@ -4296,7 +4337,7 @@ struct ResultsTabView: View {
 
                     tableCard(
                         title: L("2. Endabrechnung Finanzamt (2028)", "2. Final Tax Assessment (2028)"),
-                        badge: eur(engine.result.optimalNettoTotal),
+                        badge: eur(engine.result.barNettoAbfindung),
                         badgeColor: .blue,
                         isExpanded: $showTable2
                     ) {
@@ -4333,9 +4374,13 @@ struct ResultsTabView: View {
                                 valueColor: .green
                             )
                         }
-                        tableRow(L("= Netto Abfindung (allein)", "= Net Severance (alone)"), eur(engine.result.optimalNettoTotal), valueColor: .blue, bold: true)
-                        let abfFaRefund = engine.result.upfrontPayrollTax - engine.result.totalTaxFinal
-                        tableRow(L("Davon FA-Erstattung Abfindung (§ 34)", "Thereof Severance FA Refund (§ 34)"), eur(abfFaRefund, showPlus: true), valueColor: abfFaRefund >= 0 ? .green : .red)
+                        tableRow(L("= Netto Abfindung (allein)", "= Net Severance (alone)"), eur(engine.result.barNettoAbfindung), valueColor: .blue, bold: true)
+                        tableRow(L("Davon FA-Erstattung Abfindung (§ 34)", "Thereof Severance FA Refund (§ 34)"), eur(engine.result.finanzamtRefundOct2028, showPlus: true), valueColor: engine.result.finanzamtRefundOct2028 >= 0 ? .green : .red)
+                        tableRow(
+                            L("Nächste +10.000 € Brutto (§ 34)", "Next +10,000 € Gross (§ 34)"),
+                            "\(eur(engine.result.marginalNext10kNet, showPlus: true)) (\(pct(engine.result.marginalNext10kTaxRatePct)))",
+                            valueColor: engine.result.marginalNext10kTaxRatePct > 50 ? .orange : .secondary
+                        )
 
                         Divider()
 
@@ -4381,7 +4426,10 @@ struct ResultsTabView: View {
                         }
                         Divider()
                         tableRow(L("= KONTOSTAND am 31.12.2027", "= BANK CASH on Dec 31, 2027"), eur(engine.result.kontoCashEnd2027), bold: true)
-                        tableRow(L("+ Zufluss: FA-Erstattung ca. Dez. 2028", "+ Cash-In: ~Dec 2028 FA Refund"), eur(engine.result.finanzamtRefundOct2028, showPlus: true), valueColor: engine.result.finanzamtRefundOct2028 >= 0 ? .green : .red)
+                        tableRow(L("+ Zufluss: FA-Erstattung Abfindung (ca. Dez. 28)", "+ Cash-In: Severance FA Refund (~Dec 28)"), eur(engine.result.finanzamtRefundOct2028, showPlus: true), valueColor: engine.result.finanzamtRefundOct2028 >= 0 ? .green : .red)
+                        if engine.result.salaryLohnsteuerRefund2028 > 0.5 {
+                            tableRow(L("+ Zufluss: LSt-Erstattung Teiljahr (ca. Dez. 28)", "+ Cash-In: Partial-Year LSt Refund (~Dec 28)"), eur(engine.result.salaryLohnsteuerRefund2028, showPlus: true), valueColor: .green)
+                        }
                         Divider()
                         tableRow(L("= 2027 Cash-Bilanz", "= 2027 Cash Result"), eur(engine.result.endLiquidity2028), valueColor: .purple, bold: true)
 
@@ -4423,7 +4471,7 @@ struct ResultsTabView: View {
                             }
                             Divider()
                             tableRow(L("= Vorsorge-Kapital Brutto gesamt", "= Total Retirement Gross"), eur(engine.result.vorsorgeTotalBrutto), valueColor: .teal, bold: true)
-                            tableRow(L("Hinweis: Gesamtvermögen Ende 28 (Liquidität + Rente)", "Note: Total Wealth End 28 (Liquidity + Pension)"), eur(engine.result.endLiquidity2028 + engine.result.vorsorgeTotalBrutto), valueColor: .secondary)
+                            tableRow(L("Hinweis: Gesamtvermögen (2027 Cash-Bilanz + Rente)", "Note: Total Wealth (2027 Cash Result + Pension)"), eur(engine.result.endLiquidity2028 + engine.result.vorsorgeTotalBrutto), valueColor: .secondary)
                         }
                     }
                 }
@@ -4510,6 +4558,8 @@ struct ResultsTabView: View {
                 .foregroundStyle(color)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
+                .contentTransition(.numericText())
+                .animation(.snappy(duration: 0.2), value: value)
             Text(subtitle)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
@@ -4530,6 +4580,7 @@ private struct GrossToNetBarItem: Identifiable {
     let fullLabel: String
     let value: Double
     let color: Color
+    var isDelta: Bool = false
 }
 
 struct GrossToNetBarChartCard: View {
@@ -4537,6 +4588,8 @@ struct GrossToNetBarChartCard: View {
     let sofort27: Double
     let faOkt28: Double
     let barNetto: Double
+    let marginalNext10kNet: Double
+    let marginalNext10kTaxRatePct: Double
     @Binding var selectedInfoTopic: StatutoryTopic?
 
     @State private var selectedStage: String?
@@ -4559,7 +4612,8 @@ struct GrossToNetBarChartCard: View {
                 label: L("FA Dez 28", "~Dec 28 FA"),
                 fullLabel: L("FA-Erstattung ca. Dez. 2028", "~Dec 2028 Tax Refund"),
                 value: faOkt28,
-                color: .green
+                color: .green,
+                isDelta: true
             ),
             GrossToNetBarItem(
                 label: L("Netto 28", "2028 Net"),
@@ -4618,9 +4672,38 @@ struct GrossToNetBarChartCard: View {
                 .foregroundStyle(item.color)
                 .opacity(selectedStage == nil || selectedStage == item.label ? 1.0 : 0.40)
                 .cornerRadius(4)
+                .annotation(position: .top, spacing: 3) {
+                    Text(compactK(item.value, showPlus: item.isDelta))
+                        .font(.system(size: 10, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(item.color == .gray.opacity(0.75) ? .secondary : item.color)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
             }
             .chartXSelection(value: $selectedStage)
+            .padding(.top, 8)
             .frame(height: 175)
+
+            // Compact Marginal Net Check (+10,000 € gross severance)
+            let highMarginal = marginalNext10kTaxRatePct > 50.0
+            HStack(spacing: 6) {
+                Image(systemName: "plus.circle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(highMarginal ? .orange : .blue)
+                Text(L("Nächste +10.000 € Brutto → \(eur(marginalNext10kNet, showPlus: true)) Netto (\(pct(marginalNext10kTaxRatePct)) Grenzsteuer)",
+                       "Next +10,000 € Gross → \(eur(marginalNext10kNet, showPlus: true)) Net (\(pct(marginalNext10kTaxRatePct)) marginal tax)"))
+                    .font(.caption2.weight(.medium))
+                    .monospacedDigit()
+                    .foregroundStyle(highMarginal ? .orange : .secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background((highMarginal ? Color.orange : Color.blue).opacity(0.10))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
         }
         .padding(10)
         .frame(maxWidth: .infinity)
@@ -4731,21 +4814,51 @@ struct CollapsibleSprinterWaterfallCard: View {
                     .padding(.vertical, 4)
                     .background(Color.secondary.opacity(0.12))
                     .clipShape(RoundedRectangle(cornerRadius: 8))
-                } else {
-                    Text(L("Antippen/ziehen für Stufenwerte", "Tap & drag for step values"))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
                 }
 
-                Chart(steps) { step in
-                    BarMark(
-                        xStart: .value("Start", step.start),
-                        xEnd: .value("End", step.end),
-                        y: .value("Item", step.label)
-                    )
-                    .foregroundStyle(barColor(for: step))
-                    .opacity(selectedStepLabel == nil || selectedStepLabel == step.label ? 1.0 : 0.40)
-                    .cornerRadius(4)
+                Chart {
+                    RuleMark(x: .value("Zero", 0))
+                        .foregroundStyle(Color.secondary.opacity(0.45))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+
+                    if steps.count > 1 {
+                        ForEach(0..<(steps.count - 1), id: \.self) { idx in
+                            let connX = steps[idx].runningTotal
+                            LineMark(
+                                x: .value("Conn", connX),
+                                y: .value("Item", steps[idx].label),
+                                series: .value("Connector", idx)
+                            )
+                            .foregroundStyle(Color.secondary.opacity(0.42))
+                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2]))
+
+                            LineMark(
+                                x: .value("Conn", connX),
+                                y: .value("Item", steps[idx + 1].label),
+                                series: .value("Connector", idx)
+                            )
+                            .foregroundStyle(Color.secondary.opacity(0.42))
+                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 2]))
+                        }
+                    }
+
+                    ForEach(steps) { step in
+                        BarMark(
+                            xStart: .value("Start", step.start),
+                            xEnd: .value("End", step.end),
+                            y: .value("Item", step.label)
+                        )
+                        .foregroundStyle(barColor(for: step))
+                        .opacity(selectedStepLabel == nil || selectedStepLabel == step.label ? 1.0 : 0.40)
+                        .cornerRadius(4)
+                        .annotation(position: step.delta >= 0 ? .trailing : .leading, spacing: 4) {
+                            Text(compactK(step.delta, showPlus: true))
+                                .font(.system(size: 9.5, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(barColor(for: step))
+                                .fixedSize()
+                        }
+                    }
                 }
                 .chartXAxis {
                     AxisMarks(values: .automatic(desiredCount: 4))
@@ -4859,10 +4972,12 @@ struct SideBySideResultDonutsCard: View {
                             .monospacedDigit()
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
+                            .contentTransition(.numericText())
                         if total > 0 {
                             Text(pct((active.value / total) * 100))
                                 .font(.system(size: 8.5, weight: .semibold))
                                 .foregroundStyle(active.color)
+                                .contentTransition(.numericText())
                         }
                     }
                     .frame(maxWidth: 74)
@@ -4874,6 +4989,8 @@ struct SideBySideResultDonutsCard: View {
                             .foregroundStyle(.green)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
+                            .contentTransition(.numericText())
+                            .animation(.snappy(duration: 0.2), value: netRatioPct)
                         Text(L("Netto", "Net"))
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(.secondary)
@@ -5158,10 +5275,6 @@ struct ReichweiteTabView: View {
                         .padding(.vertical, 4)
                         .background(Color.secondary.opacity(0.12))
                         .clipShape(RoundedRectangle(cornerRadius: 8))
-                    } else {
-                        Text(L("Zeitstrahl antippen/ziehen für Phasendetails", "Tap & drag timeline for phase details"))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
                     }
 
                     Chart {
@@ -5547,6 +5660,7 @@ struct JobSwitchTabView: View {
 
                 SwitchAreaChartCard(
                     points: engine.result.switchCurve,
+                    faMarkerYear: engine.result.faRefundMonthIndex / 12.0,
                     stdCrossX: engine.result.breakEvenYearStandard,
                     sprCrossX: engine.result.breakEvenYearSprinter
                 )
@@ -5690,10 +5804,6 @@ struct ReichweiteAreaChartCard: View {
                 .padding(.vertical, 4)
                 .background(Color.secondary.opacity(0.12))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
-            } else {
-                Text(L("Antippen/ziehen für Monatswerte", "Tap & drag for monthly balances"))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
             }
 
             Chart {
@@ -5835,6 +5945,7 @@ struct ReichweiteAreaChartCard: View {
 
 struct SwitchAreaChartCard: View {
     let points: [DualSeriesPoint]
+    let faMarkerYear: Double
     let stdCrossX: Double?
     let sprCrossX: Double?
 
@@ -5911,10 +6022,6 @@ struct SwitchAreaChartCard: View {
                 .padding(.vertical, 4)
                 .background(Color.secondary.opacity(0.12))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
-            } else {
-                Text(L("Antippen/ziehen für Jahreswerte", "Tap & drag for annual values"))
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
             }
 
             Chart {
@@ -5962,9 +6069,17 @@ struct SwitchAreaChartCard: View {
                     .foregroundStyle(Color.red.opacity(0.75))
                     .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
 
-                RuleMark(x: .value("~Dec 28 FA", 2.0))
-                    .foregroundStyle(Color.purple.opacity(0.75))
-                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
+                if faMarkerYear <= maxPlotYear {
+                    RuleMark(x: .value("~Dec 28 FA", faMarkerYear))
+                        .foregroundStyle(Color.purple.opacity(0.8))
+                        .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
+                        .annotation(position: .top, alignment: .center, spacing: 4) {
+                            Text(L("ca. Dez 28 FA", "~Dec 28 FA"))
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.purple)
+                                .fixedSize()
+                        }
+                }
 
                 if let pt = activePoint {
                     RuleMark(x: .value("Selected", pt.x))
@@ -6010,6 +6125,7 @@ struct SwitchAreaChartCard: View {
             ])
             .chartLegend(.hidden)
             .chartXSelection(value: $selectedX)
+            .padding(.top, 14)
             .frame(height: 225)
 
             HStack(spacing: 12) {
@@ -6312,7 +6428,7 @@ private struct PDFTaxPageContent: View {
             if result.vorsorgeTotalBrutto > 0 {
                 PDFSectionBox(title: L("Gebundenes Altersvorsorge-Kapital", "Locked Retirement Capital")) {
                     pdfRow(L("Altersvorsorge-Kapital gesamt (bAV + Rürup + DRV)", "Total Locked Retirement Capital (bAV + Rürup + DRV)"), eur(result.vorsorgeTotalBrutto), color: .teal, bold: true)
-                    pdfRow(L("Gesamtvermögen Ende 2028 (Liquidität + Altersvorsorge)", "Total Wealth End 2028 (Liquidity + Retirement)"), eur(result.endLiquidity2028 + result.vorsorgeTotalBrutto), bold: true)
+                    pdfRow(L("Gesamtvermögen (2027 Cash-Bilanz + Altersvorsorge)", "Total Wealth (2027 Cash Result + Retirement)"), eur(result.endLiquidity2028 + result.vorsorgeTotalBrutto), bold: true)
                 }
             }
         }
@@ -6382,14 +6498,48 @@ private struct PDFResultsChartsPageContent: View {
 
             if input.turboEnabled && !result.waterfallSteps.isEmpty {
                 PDFSectionBox(title: L("Sprinter Netto-Brücke (Wasserfall · Saldo \(eur(result.sprinterNetGain, showPlus: true)))", "Sprinter Net Bridge (Waterfall · Balance \(eur(result.sprinterNetGain, showPlus: true)))")) {
-                    Chart(result.waterfallSteps) { step in
-                        BarMark(
-                            xStart: .value("Start", step.start),
-                            xEnd: .value("End", step.end),
-                            y: .value("Item", step.label)
-                        )
-                        .foregroundStyle(step.isTotal ? (step.delta >= 0 ? Color.blue : Color.red) : (step.delta >= 0 ? Color.green : Color.orange))
-                        .cornerRadius(3)
+                    Chart {
+                        RuleMark(x: .value("Zero", 0))
+                            .foregroundStyle(Color.gray.opacity(0.45))
+                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+
+                        if result.waterfallSteps.count > 1 {
+                            ForEach(0..<(result.waterfallSteps.count - 1), id: \.self) { idx in
+                                let connX = result.waterfallSteps[idx].runningTotal
+                                LineMark(
+                                    x: .value("Conn", connX),
+                                    y: .value("Item", result.waterfallSteps[idx].label),
+                                    series: .value("Connector", idx)
+                                )
+                                .foregroundStyle(Color.gray.opacity(0.45))
+                                .lineStyle(StrokeStyle(lineWidth: 0.9, dash: [2, 2]))
+
+                                LineMark(
+                                    x: .value("Conn", connX),
+                                    y: .value("Item", result.waterfallSteps[idx + 1].label),
+                                    series: .value("Connector", idx)
+                                )
+                                .foregroundStyle(Color.gray.opacity(0.45))
+                                .lineStyle(StrokeStyle(lineWidth: 0.9, dash: [2, 2]))
+                            }
+                        }
+
+                        ForEach(result.waterfallSteps) { step in
+                            let c: Color = step.isTotal ? (step.delta >= 0 ? .blue : .red) : (step.delta >= 0 ? .green : .orange)
+                            BarMark(
+                                xStart: .value("Start", step.start),
+                                xEnd: .value("End", step.end),
+                                y: .value("Item", step.label)
+                            )
+                            .foregroundStyle(c)
+                            .cornerRadius(3)
+                            .annotation(position: step.delta >= 0 ? .trailing : .leading, spacing: 3) {
+                                Text(compactK(step.delta, showPlus: true))
+                                    .font(.system(size: 8, weight: .bold))
+                                    .foregroundStyle(c)
+                                    .fixedSize()
+                            }
+                        }
                     }
                     .frame(height: 165)
                 }
@@ -6450,11 +6600,7 @@ private struct PDFResultsTablesPageContent: View {
             }
 
             PDFSectionBox(title: L("2. Endabrechnung Finanzamt (2028, inkl. § 34 & § 32b)", "2. Final Tax Assessment (2028, incl. § 34 & § 32b)")) {
-                pdfRow(L("Brutto-Auszahlung vor Steuern", "Gross Payout Before Tax"), eur(result.barBruttoVorSteuer))
-                pdfRow(L("2027 Gehalt Brutto (Alt + Neu)", "2027 Salary Gross (Old + New)"), eur(result.totalGross2027))
-                if result.alg1Months2027 > 0 {
-                    pdfRow(L("ALG 1 2027 (§ 32b · \(pct(result.progressionRatePct2027)))", "ALG 1 2027 (§ 32b · \(pct(result.progressionRatePct2027)))"), eur(result.alg1Ersatzleistung2027), color: .cyan)
-                }
+                pdfRow(L("Brutto-Auszahlung (Abfindung)", "Gross Payout (Severance)"), eur(result.barBruttoVorSteuer))
                 if result.werbungskostenSaved > 0 {
                     pdfRow(L("Extra Werbungskosten (> 1.430 €)", "Extra Work Expenses (> 1,430 €)"), eur(-input.extraWerbungskosten2027), color: .green)
                 }
@@ -6463,9 +6609,9 @@ private struct PDFResultsTablesPageContent: View {
                     if result.finalAbfSoli > 0.5 {
                         pdfRow(L("− Solidaritätszuschlag (Soli)", "− Solidarity Surcharge (Soli)"), eur(-result.finalAbfSoli), color: .red)
                     }
-                    pdfRow(L("= Steuerlast gesamt (§ 34 · \(pct(result.finalTaxRatePct)))", "= Final Severance Tax (§ 34 · \(pct(result.finalTaxRatePct)))"), eur(-result.totalTaxFinal), color: .red)
+                    pdfRow(L("= Steuer auf Abfindung (§ 34 · \(pct(result.finalTaxRatePct)))", "= Tax on Severance (§ 34 · \(pct(result.finalTaxRatePct)))"), eur(-result.totalTaxFinal), color: .red)
                 } else {
-                    pdfRow(L("Steuerlast gesamt (§ 34 · \(pct(result.finalTaxRatePct)))", "Final Severance Tax (§ 34 · \(pct(result.finalTaxRatePct)))"), eur(-result.totalTaxFinal), color: .green)
+                    pdfRow(L("+ Steuergutschrift (inkl. LSt-Erstattung)", "+ Tax Credit (incl. Payroll Refund)"), eur(-result.totalTaxFinal, showPlus: true), color: .green)
                 }
                 if result.churchTaxRemissionSaved > 0 {
                     pdfRow(L("Inkl. 50 % KiSt-Teilerlass", "Incl. 50% Church Tax Remission"), eur(result.churchTaxRemissionSaved, showPlus: true), color: .green)
@@ -6473,9 +6619,18 @@ private struct PDFResultsTablesPageContent: View {
                 if input.kinderZahl > 0 {
                     pdfRow(L("Kinder-Vorteil (§ 31)", "Child Benefit (§ 31)"), eur(result.kinderBenefitNet, showPlus: true), color: .green)
                 }
+                pdfRow(L("= Netto Abfindung (allein)", "= Net Severance (alone)"), eur(result.barNettoAbfindung), color: .blue, bold: true)
+                pdfRow(L("Davon FA-Erstattung Abfindung (§ 34)", "Thereof Severance FA Refund (§ 34)"), eur(result.finanzamtRefundOct2028, showPlus: true), color: result.finanzamtRefundOct2028 >= 0 ? .green : .red)
+                pdfRow(L("Nächste +10.000 € Brutto (§ 34)", "Next +10,000 € Gross (§ 34)"), "\(eur(result.marginalNext10kNet, showPlus: true)) (\(pct(result.marginalNext10kTaxRatePct)))", color: result.marginalNext10kTaxRatePct > 50 ? .orange : .gray)
                 Divider()
-                pdfRow(L("= Netto-Auszahlung", "= Net Payout"), eur(result.barNettoAbfindung), color: .blue, bold: true)
-                pdfRow(L("+ FA-Erstattung ca. Dez. 2028", "+ ~Dec 2028 FA Refund"), eur(result.finanzamtRefundOct2028, showPlus: true), color: result.finanzamtRefundOct2028 >= 0 ? .green : .red, bold: true)
+                pdfRow(L("2027 Gehalt Brutto (Alt + Neu)", "2027 Salary Gross (Old + New)"), eur(result.totalGross2027))
+                pdfRow(L("= Netto-Gehalt 2027 (ausgezahlt)", "= Net Salary 2027 (paid out)"), eur(result.netSalary2027), color: .green, bold: true)
+                if result.salaryLohnsteuerRefund2028 > 0.5 {
+                    pdfRow(L("+ LSt-Erstattung Teiljahr (ca. Dez. 28)", "+ Partial-Year LSt Refund (~Dec 28)"), eur(result.salaryLohnsteuerRefund2028, showPlus: true), color: .green)
+                }
+                if result.alg1Months2027 > 0 {
+                    pdfRow(L("+ ALG 1 2027 (§ 32b · \(pct(result.progressionRatePct2027)))", "+ ALG 1 2027 (§ 32b · \(pct(result.progressionRatePct2027)))"), eur(result.alg1Ersatzleistung2027, showPlus: true), color: .cyan)
+                }
             }
 
             PDFSectionBox(title: L("3. Harter Liquiditäts-Zeitstrahl (2027 → Ende 2028)", "3. Hard Cash-Flow Timeline (2027 → End 2028)")) {
@@ -6495,7 +6650,10 @@ private struct PDFResultsTablesPageContent: View {
                 }
                 Divider()
                 pdfRow(L("= KONTOSTAND am 31.12.2027", "= BANK CASH on Dec 31, 2027"), eur(result.kontoCashEnd2027), bold: true)
-                pdfRow(L("+ Zufluss: FA-Erstattung ca. Dez. 2028", "+ Cash-In: ~Dec 2028 FA Refund"), eur(result.finanzamtRefundOct2028, showPlus: true), color: result.finanzamtRefundOct2028 >= 0 ? .green : .red)
+                pdfRow(L("+ Zufluss: FA-Erstattung Abfindung (ca. Dez. 28)", "+ Cash-In: Severance FA Refund (~Dec 28)"), eur(result.finanzamtRefundOct2028, showPlus: true), color: result.finanzamtRefundOct2028 >= 0 ? .green : .red)
+                if result.salaryLohnsteuerRefund2028 > 0.5 {
+                    pdfRow(L("+ Zufluss: LSt-Erstattung Teiljahr (ca. Dez. 28)", "+ Cash-In: Partial-Year LSt Refund (~Dec 28)"), eur(result.salaryLohnsteuerRefund2028, showPlus: true), color: .green)
+                }
                 Divider()
                 pdfRow(L("= 2027 Cash-Bilanz", "= 2027 Cash Result"), eur(result.endLiquidity2028), color: .purple, bold: true)
             }
@@ -6507,7 +6665,7 @@ private struct PDFResultsTablesPageContent: View {
                     if result.solvedDrv > 0 { pdfRow(L("DRV Rentennachkauf (V0210)", "DRV Pension Buyback (V0210)"), eur(result.solvedDrv), color: .teal) }
                     Divider()
                     pdfRow(L("= Vorsorge-Kapital Brutto gesamt", "= Total Retirement Gross"), eur(result.vorsorgeTotalBrutto), color: .teal, bold: true)
-                    pdfRow(L("Gesamtvermögen Ende 28 (Liquidität + Rente)", "Total Wealth End 28 (Liquidity + Retirement)"), eur(result.endLiquidity2028 + result.vorsorgeTotalBrutto), bold: true)
+                    pdfRow(L("Gesamtvermögen (2027 Cash-Bilanz + Rente)", "Total Wealth (2027 Cash Result + Retirement)"), eur(result.endLiquidity2028 + result.vorsorgeTotalBrutto), bold: true)
                 }
             }
         }
@@ -6645,9 +6803,18 @@ private struct PDFJobSwitchPageContent: View {
                     RuleMark(y: .value("Break-Even", 0))
                         .foregroundStyle(Color.red.opacity(0.75))
                         .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [4, 4]))
-                    RuleMark(x: .value("~Dec 28 FA", 2.0))
-                        .foregroundStyle(Color.purple.opacity(0.75))
-                        .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [4, 4]))
+                    let faYr = result.faRefundMonthIndex / 12.0
+                    if faYr <= maxPlotYear {
+                        RuleMark(x: .value("~Dec 28 FA", faYr))
+                            .foregroundStyle(Color.purple.opacity(0.8))
+                            .lineStyle(StrokeStyle(lineWidth: 1.2, dash: [4, 4]))
+                            .annotation(position: .top, alignment: .center, spacing: 3) {
+                                Text(L("ca. Dez 28 FA", "~Dec 28 FA"))
+                                    .font(.system(size: 8, weight: .semibold))
+                                    .foregroundStyle(.purple)
+                                    .fixedSize()
+                            }
+                    }
                 }
                 .chartXScale(domain: 0...maxPlotYear)
                 .frame(height: 310)
@@ -7544,7 +7711,7 @@ struct BarLiquidity2028WarningSheet: View {
                         Text("⚠️")
                             .font(.title)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(L("LIQUIDITÄT Ende 2028", "LIQUIDITY End 2028"))
+                            Text(L("2027 Cash-Bilanz", "2027 Cash Result"))
                                 .font(.headline)
                             Text(L("Ohne monatliche Lebenshaltungskosten", "Excludes Ongoing Monthly Living Expenses"))
                                 .font(.subheadline)
