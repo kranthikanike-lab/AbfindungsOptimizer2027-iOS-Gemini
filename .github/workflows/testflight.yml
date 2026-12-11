@@ -4,6 +4,13 @@ name: TestFlight upload
 on:
   workflow_dispatch:
 
+inputs:
+      enable_pro:
+        description: "Build Pro version (PRO_ENABLED)"
+        required: true
+        default: false
+        type: boolean
+
 jobs:
   testflight:
     runs-on: macos-26-intel
