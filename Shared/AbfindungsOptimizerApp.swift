@@ -6,10 +6,15 @@ import LocalAuthentication
 // MARK: - App Config (Guideline 2.1 Safe Free v1.0 Flag)
 
 enum AppConfig {
-    /// Set to `false` for Free v1.0 App Store submission (Tax, Runway, Switch show full-color bilingual Guide tabs).
-    /// Set to `true` for full Pro TestFlight testing (all 5 interactive tabs, movable 5-lever stack, Option A chart, 5-lever Auto-Solver).
+    /// Compile-time Free v1.0 vs. Pro switch.
+    /// Leave `PRO_ENABLED` unset for Free v1.0 App Store builds (dormant Pro UI is excluded from the binary).
+    /// Pass `PRO_ENABLED` in Xcode Active Compilation Conditions or GitHub Actions `xcodebuild` for Pro builds.
+    #if PRO_ENABLED
     static let enableProModules: Bool = true
-    static let appVersion: String = "v27.4.9"
+    #else
+    static let enableProModules: Bool = false
+    #endif
+    static let appVersion: String = "v27.4.10"
 }
 
 // MARK: - App Entry Point (Every Fresh App Launch Disclaimer + Biometric Lock Gate)
@@ -2497,10 +2502,12 @@ struct MainTabContainerView: View {
 
                 if iPadSidebarPane == .eingaben {
                     InputsTabView(selectedInfoTopic: $selectedInfoTopic, showStickyBar: false)
-                } else if AppConfig.enableProModules {
-                    TaxOptimizationTabView(selectedInfoTopic: $selectedInfoTopic, showStickyBar: false)
                 } else {
+                    #if PRO_ENABLED
+                    TaxOptimizationTabView(selectedInfoTopic: $selectedInfoTopic, showStickyBar: false)
+                    #else
                     ProGuideTabView(kind: .tax, selectedInfoTopic: $selectedInfoTopic)
+                    #endif
                 }
             }
             .navigationTitle(L("AbfindungsPilot", "SeverancePilot"))
@@ -2536,17 +2543,17 @@ struct MainTabContainerView: View {
                         onOpenPDFOptions: { showSettingsSheet = true }
                     )
                 case .reichweite:
-                    if AppConfig.enableProModules {
-                        ReichweiteTabView(selectedInfoTopic: $selectedInfoTopic)
-                    } else {
-                        ProGuideTabView(kind: .runway, selectedInfoTopic: $selectedInfoTopic)
-                    }
+                    #if PRO_ENABLED
+                    ReichweiteTabView(selectedInfoTopic: $selectedInfoTopic)
+                    #else
+                    ProGuideTabView(kind: .runway, selectedInfoTopic: $selectedInfoTopic)
+                    #endif
                 case .jobSwitch:
-                    if AppConfig.enableProModules {
-                        JobSwitchTabView(selectedInfoTopic: $selectedInfoTopic)
-                    } else {
-                        ProGuideTabView(kind: .jobSwitch, selectedInfoTopic: $selectedInfoTopic)
-                    }
+                    #if PRO_ENABLED
+                    JobSwitchTabView(selectedInfoTopic: $selectedInfoTopic)
+                    #else
+                    ProGuideTabView(kind: .jobSwitch, selectedInfoTopic: $selectedInfoTopic)
+                    #endif
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -2606,11 +2613,11 @@ struct MainTabContainerView: View {
 
             NavigationStack {
                 Group {
-                    if AppConfig.enableProModules {
-                        TaxOptimizationTabView(selectedInfoTopic: $selectedInfoTopic)
-                    } else {
-                        ProGuideTabView(kind: .tax, selectedInfoTopic: $selectedInfoTopic)
-                    }
+                    #if PRO_ENABLED
+                    TaxOptimizationTabView(selectedInfoTopic: $selectedInfoTopic)
+                    #else
+                    ProGuideTabView(kind: .tax, selectedInfoTopic: $selectedInfoTopic)
+                    #endif
                 }
                 .navigationTitle(L("Steuer-Hebel", "Tax Levers"))
                 .navigationBarTitleDisplayMode(.large)
@@ -2633,11 +2640,11 @@ struct MainTabContainerView: View {
 
             NavigationStack {
                 Group {
-                    if AppConfig.enableProModules {
-                        ReichweiteTabView(selectedInfoTopic: $selectedInfoTopic)
-                    } else {
-                        ProGuideTabView(kind: .runway, selectedInfoTopic: $selectedInfoTopic)
-                    }
+                    #if PRO_ENABLED
+                    ReichweiteTabView(selectedInfoTopic: $selectedInfoTopic)
+                    #else
+                    ProGuideTabView(kind: .runway, selectedInfoTopic: $selectedInfoTopic)
+                    #endif
                 }
                 .navigationTitle(L("Reichweite", "Runway"))
                 .navigationBarTitleDisplayMode(.large)
@@ -2648,11 +2655,11 @@ struct MainTabContainerView: View {
 
             NavigationStack {
                 Group {
-                    if AppConfig.enableProModules {
-                        JobSwitchTabView(selectedInfoTopic: $selectedInfoTopic)
-                    } else {
-                        ProGuideTabView(kind: .jobSwitch, selectedInfoTopic: $selectedInfoTopic)
-                    }
+                    #if PRO_ENABLED
+                    JobSwitchTabView(selectedInfoTopic: $selectedInfoTopic)
+                    #else
+                    ProGuideTabView(kind: .jobSwitch, selectedInfoTopic: $selectedInfoTopic)
+                    #endif
                 }
                 .navigationTitle(L("Gehalts-Switch", "Job-Switch"))
                 .navigationBarTitleDisplayMode(.large)
@@ -2750,13 +2757,29 @@ struct SettingsAndPDFSheetView: View {
         case 0:
             return (L("Eingaben & § 32b-Zeitstrahl", "Inputs & § 32b Timeline"), L("Erfassen Sie Abfindung (bis 1 Mio. € oder antippen für exakten Betrag), Gehalt, Austritt, Frist und Zusatz-Werbungskosten (> 1.430 €). ALG-1-Monate fließen automatisch in § 32b ein.", "Set severance gross (up to 1M € or tap to enter exact amount), salary, exit date, notice period, and additional exit expenses above 1,430 €. Gap months with ALG 1 feed into § 32b progression automatically."))
         case 1:
-            return (L("Steuer-Hebel (5 Hebel)", "Tax Levers (5 Levers)"), L("Steuern Sie bAV (mit Exakt-Cap-Rechner), Rürup, DRV V0210 (mit Defizit-Rechner), PV-IAB und KV/PV-Vorauszahlung manuell oder per Auto-Solver.", "Configure bAV (with Exact Cap Calculator), Rürup, DRV V0210 (with Deficit Calculator), PV-IAB, and up to 3 years of Health/Care Insurance prepayments manually or via Auto-Solver."))
+            if AppConfig.enableProModules {
+                return (L("Steuer-Hebel (5 Hebel)", "Tax Levers (5 Levers)"), L("Steuern Sie bAV (mit Exakt-Cap-Rechner), Rürup, DRV V0210 (mit Defizit-Rechner), PV-IAB und KV/PV-Vorauszahlung manuell oder per Auto-Solver.", "Configure bAV (with Exact Cap Calculator), Rürup, DRV V0210 (with Deficit Calculator), PV-IAB, and up to 3 years of Health/Care Insurance prepayments manually or via Auto-Solver."))
+            } else {
+                return (L("5-Hebel Steuer-Guide (2027)", "5-Lever Tax Guide (2027)"), L("Kompakter Referenz-Guide zu bAV (§ 3 Nr. 63), Rürup (§ 10), DRV V0210, PV-IAB (§ 7g) und KV/PV-Vorauszahlung mit gesetzlichen 2027er Grenzen.", "Compact reference guide covering bAV (§ 3 Nr. 63), Rürup (§ 10), DRV V0210, PV-IAB (§ 7g), and KV/PV prepayment with 2027 statutory limits."))
+            }
         case 2:
-            return (L("Ergebnis 2027 / 2028", "Results 2027 / 2028"), L("Trennt Netto-Auszahlung (Sofort 2027 + ca. Dez. 2028 FA) vom gebundenen Altersvorsorge-Kapital und zeigt die reale Abfindungs-Ersparnis gegenüber einem Normaljahr.", "Separates liquid Net Payout (2027 Immediate + ~Dec 2028 Refund) from locked retirement capital and shows true severance savings vs. a normal year."))
+            if AppConfig.enableProModules {
+                return (L("Ergebnis 2027 / 2028", "Results 2027 / 2028"), L("Trennt Netto-Auszahlung (Sofort 2027 + ca. Dez. 2028 FA) vom gebundenen Altersvorsorge-Kapital und zeigt die reale Abfindungs-Ersparnis gegenüber einem Normaljahr.", "Separates liquid Net Payout (2027 Immediate + ~Dec 2028 Refund) from locked retirement capital and shows true severance savings vs. a normal year."))
+            } else {
+                return (L("Ergebnis 2027 / 2028", "Results 2027 / 2028"), L("Zeigt Sofort-Netto 2027, FA-Erstattung ca. Dez. 2028 (§ 34), Steuerlast, Grenzsteuer (+10.000 €), Sprinter-Brücke und die Detail-Tabellen 1–3.", "Shows 2027 Immediate Net, ~Dec 2028 FA Refund (§ 34), final tax, +10,000 € marginal tax check, Sprinter bridge, and Detailed Tables 1–3."))
+            }
         case 3:
-            return (L("Reichweite / Cash-Burn", "Runway / Cash-Burn"), L("Simuliert Ihre Reichweite ohne Job inkl. Puffer-Logik, ALG 1, GKV nach ALG 1 (0 € in vorausbezahlten Monaten), Real-Rendite nach Steuern und Dez.-2028-Brücke.", "Simulates survival runway without a job including buffer logic, ALG 1, post-ALG 1 insurance (automatically 0 € during prepaid months), after-tax real return, and the ~Dec 2028 bridge."))
+            if AppConfig.enableProModules {
+                return (L("Reichweite / Cash-Burn", "Runway / Cash-Burn"), L("Simuliert Ihre Reichweite ohne Job inkl. Puffer-Logik, ALG 1, GKV nach ALG 1 (0 € in vorausbezahlten Monaten), Real-Rendite nach Steuern und Dez.-2028-Brücke.", "Simulates survival runway without a job including buffer logic, ALG 1, post-ALG 1 insurance (automatically 0 € during prepaid months), after-tax real return, and the ~Dec 2028 bridge."))
+            } else {
+                return (L("Reichweiten- & Cash-Burn-Guide", "Runway & Cash-Burn Guide"), L("Erklärt die Phasen nach Austritt: Ruhenszeit (§ 158 SGB III), ALG-1-Anspruch, freiwillige GKV nach ALG 1 und die Dez.-2028-Erstattung.", "Explains post-exit phases: waiting period (§ 158 SGB III), ALG 1 entitlement, voluntary GKV after ALG 1, and the ~Dec 2028 refund."))
+            }
         default:
-            return (L("Gehalts-Switch & Break-Even", "Job-Switch & Break-Even"), L("Synchronisiert Neu-Job 2027 und Pause automatisch aus Eingaben (oder frei einstellbar ohne Neu-Job 2027) für den mehrjährigen Break-Even-Vergleich.", "Auto-syncs your 2027 new job salary and start gap from Inputs (or unlocks manual entry when no 2027 job is set) to compute exact multi-year break-even."))
+            if AppConfig.enableProModules {
+                return (L("Gehalts-Switch & Break-Even", "Job-Switch & Break-Even"), L("Synchronisiert Neu-Job 2027 und Pause automatisch aus Eingaben (oder frei einstellbar ohne Neu-Job 2027) für den mehrjährigen Break-Even-Vergleich.", "Auto-syncs your 2027 new job salary and start gap from Inputs (or unlocks manual entry when no 2027 job is set) to compute exact multi-year break-even."))
+            } else {
+                return (L("Gehalts-Switch & Break-Even Guide", "Job-Switch & Break-Even Guide"), L("Erläutert den langfristigen Vergleich zwischen altem Gehalt und Abfindung + Neustart sowie den Effekt des Startmonats (§ 32b).", "Explains the long-term comparison between staying in your old job vs. severance + new start, plus start-month timing (§ 32b)."))
+            }
         }
     }
 
@@ -2876,7 +2899,9 @@ struct SettingsAndPDFSheetView: View {
                 }
                 Button(L("Abbrechen", "Cancel"), role: .cancel) {}
             } message: {
-                Text(L("Alle Werte in Eingaben, Steuer-Hebel, Reichweite und Switch werden auf Standardwerte zurückgesetzt.", "All values across Inputs, Tax Levers, Runway, and Job-Switch will be restored to defaults."))
+                Text(AppConfig.enableProModules
+                     ? L("Alle Werte in Eingaben, Steuer-Hebel, Reichweite und Switch werden auf Standardwerte zurückgesetzt.", "All values across Inputs, Tax Levers, Runway, and Job-Switch will be restored to defaults.")
+                     : L("Alle Werte in Eingaben werden auf die Standardwerte zurückgesetzt.", "All values in Inputs will be restored to defaults."))
             }
         }
     }
@@ -3422,6 +3447,7 @@ struct InputsTabView: View {
     }
 }
 
+#if PRO_ENABLED
 // MARK: - Tab 2: Tax Levers (Movable 5-Lever Priority Stack + 5-Lever Auto-Solver + Option A Stacked Bar Chart + DRV Calculator)
 
 struct TaxOptimizationTabView: View {
@@ -4117,6 +4143,8 @@ struct DrvDeficitCalculatorSheet: View {
     }
 }
 
+#endif
+
 // MARK: - Tab 3: Results (Combined Collapsible Tax Levers + Two-Tone Reality Chart, Collapsed Tables + Expand All)
 
 struct ResultsTabView: View {
@@ -4251,10 +4279,12 @@ struct ResultsTabView: View {
                                 }
                             }
 
-                            if AppConfig.enableProModules && !engine.result.leverBars.isEmpty {
+                            #if PRO_ENABLED
+                            if !engine.result.leverBars.isEmpty {
                                 Divider()
                                 TwoToneLeverRealityBarChartCard(bars: engine.result.leverBars, embeddedInDisclosure: true)
                             }
+                            #endif
                         }
                     } label: {
                         HStack(spacing: 6) {
@@ -4440,8 +4470,11 @@ struct ResultsTabView: View {
                             HStack(spacing: 4) {
                                 Text("⚠️")
                                     .font(.caption)
-                                Text(L("Ohne monatliche Lebenshaltungskosten · siehe Reichweite-Graph",
-                                       "Excludes monthly living expenses · see Runway chart"))
+                                Text(AppConfig.enableProModules
+                                     ? L("Ohne monatliche Lebenshaltungskosten · siehe Reichweite-Graph",
+                                         "Excludes monthly living expenses · see Runway chart")
+                                     : L("Ohne monatliche Lebenshaltungskosten (Hinweis antippen)",
+                                         "Excludes monthly living expenses (tap for note)"))
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(.red)
                                     .lineLimit(1)
@@ -5029,6 +5062,7 @@ struct SideBySideResultDonutsCard: View {
     }
 }
 
+#if PRO_ENABLED
 // MARK: - Tab 4: Runway (iPad Option B Split, Real-Return Impact & Larger Timeline Icons)
 
 struct ReichweiteTabView: View {
@@ -6150,6 +6184,8 @@ struct SwitchAreaChartCard: View {
     }
 }
 
+#endif
+
 // MARK: - Full Visual Multi-Page A4 PDF Report Generator (ImageRenderer + Swift Charts)
 
 @MainActor
@@ -6178,6 +6214,7 @@ private enum VisualPDFReportGenerator {
                 PDFInputsPageContent(input: input, result: result)
             }
         ))
+        #if PRO_ENABLED
         if includePro {
             pageNum += 1
             pages.append(AnyView(
@@ -6186,6 +6223,7 @@ private enum VisualPDFReportGenerator {
                 }
             ))
         }
+        #endif
         pageNum += 1
         pages.append(AnyView(
             PDFPageShell(title: L("\(pageNum). Ergebnis 2027 / 2028 · Diagramme", "\(pageNum). Results 2027 / 2028 · Charts"), page: pageNum, total: totalPages, date: dateString) {
@@ -6198,6 +6236,7 @@ private enum VisualPDFReportGenerator {
                 PDFResultsTablesPageContent(input: input, result: result)
             }
         ))
+        #if PRO_ENABLED
         if incRunway {
             pageNum += 1
             pages.append(AnyView(
@@ -6214,6 +6253,7 @@ private enum VisualPDFReportGenerator {
                 }
             ))
         }
+        #endif
 
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("SeverancePilot_2027_FullReport.pdf")
         var mediaBox = CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight)
@@ -6377,6 +6417,7 @@ private struct PDFInputsPageContent: View {
     }
 }
 
+#if PRO_ENABLED
 private struct PDFTaxPageContent: View {
     let input: SimulationInput
     let result: SimulationResult
@@ -6434,6 +6475,8 @@ private struct PDFTaxPageContent: View {
         }
     }
 }
+
+#endif
 
 private struct PDFResultsChartsPageContent: View {
     let input: SimulationInput
@@ -6672,6 +6715,7 @@ private struct PDFResultsTablesPageContent: View {
     }
 }
 
+#if PRO_ENABLED
 private struct PDFReichweitePageContent: View {
     let input: SimulationInput
     let result: SimulationResult
@@ -6823,6 +6867,8 @@ private struct PDFJobSwitchPageContent: View {
     }
 }
 
+#endif
+
 // MARK: - Native UIKit Share Sheet (iPadOS Popover-Safe)
 
 struct ShareSheet: UIViewControllerRepresentable {
@@ -6841,6 +6887,7 @@ struct ShareSheet: UIViewControllerRepresentable {
 }
 
 
+#if PRO_ENABLED
 // MARK: - Two-Tone Reality Bar Chart (Normal Year Baseline vs. Severance-Only Extra / § 34)
 
 struct TwoToneLeverRealityBarChartCard: View {
@@ -7098,6 +7145,8 @@ struct BavCapCalculatorSheet: View {
     }
 }
 
+#endif
+
 // MARK: - First-Launch Legal Disclaimer Modal (No Tax Advice, No Severance Recommendation, No Liability)
 
 struct FirstLaunchDisclaimerModal: View {
@@ -7181,6 +7230,7 @@ struct FirstLaunchDisclaimerModal: View {
 }
 
 
+#if PRO_ENABLED
 // MARK: - GKV Extra-Yield Add-On Modal (Runway · § 240 SGB V, § 10 SGB V, § 32b EStG, § 2 StBerG)
 
 struct GkvExtraYieldAddonSheet: View {
@@ -7317,6 +7367,8 @@ struct GkvExtraYieldAddonSheet: View {
     }
 }
 
+#endif
+
 // MARK: - Local Scenario Save & Side-by-Side Compare Sheet
 
 struct ScenarioSaveAndCompareSheet: View {
@@ -7386,7 +7438,9 @@ struct ScenarioSaveAndCompareSheet: View {
                             compareRow(L("Netto-Auszahlung", "Net Payout"), aVal: eur(a.barNettoAbfindung), bVal: eur(b.barNettoAbfindung), delta: b.barNettoAbfindung - a.barNettoAbfindung)
                             compareRow(L("Sofort-Netto 2027", "2027 Immediate Net"), aVal: eur(a.sofortNetto2027), bVal: eur(b.sofortNetto2027), delta: b.sofortNetto2027 - a.sofortNetto2027)
                             compareRow(L("FA ca. Dez. 2028", "~Dec 2028 FA"), aVal: eur(a.finanzamtRefundOct2028, showPlus: true), bVal: eur(b.finanzamtRefundOct2028, showPlus: true), delta: b.finanzamtRefundOct2028 - a.finanzamtRefundOct2028)
-                            compareRow(L("Reichweite Sprinter", "Sprinter Runway"), aVal: "\(Int(a.sprinterRunwayMonths)) \(L("Mon.", "mo."))", bVal: "\(Int(b.sprinterRunwayMonths)) \(L("Mon.", "mo."))", delta: b.sprinterRunwayMonths - a.sprinterRunwayMonths, isMonths: true)
+                            if AppConfig.enableProModules {
+                                compareRow(L("Reichweite Sprinter", "Sprinter Runway"), aVal: "\(Int(a.sprinterRunwayMonths)) \(L("Mon.", "mo."))", bVal: "\(Int(b.sprinterRunwayMonths)) \(L("Mon.", "mo."))", delta: b.sprinterRunwayMonths - a.sprinterRunwayMonths, isMonths: true)
+                            }
                         }
                     } header: {
                         Text(L("Direktvergleich (A vs. B)", "Side-by-Side Comparison (A vs. B)")).font(.caption.weight(.semibold))
@@ -7413,8 +7467,10 @@ struct ScenarioSaveAndCompareSheet: View {
                                     Text("\(L("Sofort", "2027")): \(eur(sc.sofortNetto2027))")
                                     Text("·")
                                     Text("FA: \(eur(sc.finanzamtRefundOct2028, showPlus: true))")
-                                    Text("·")
-                                    Text("Spr: \(Int(sc.sprinterRunwayMonths))m")
+                                    if AppConfig.enableProModules {
+                                        Text("·")
+                                        Text("Spr: \(Int(sc.sprinterRunwayMonths))m")
+                                    }
                                 }
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(.secondary)
@@ -7721,20 +7777,35 @@ struct BarLiquidity2028WarningSheet: View {
 
                     Divider()
 
-                    Text(L(
-                        "Dieser Wert zeigt die verfügbare Liquidität inklusive der erwarteten Finanzamt-Erstattung (ca. Dezember 2028 — Schätzwert, je nach Abgabe und Bearbeitungszeit des Finanzamts auch früher in 2028 oder erst in 2029 möglich), zieht aber laufende monatliche Lebenshaltungskosten (aus dem Reichweite-Tab) nicht ab.",
-                        "This figure shows available liquidity including the expected tax refund (~December 2028 — estimate only; depending on filing date and tax office processing times, it may arrive earlier in 2028 or slip into 2029), but does not deduct ongoing monthly living expenses (configured in the Runway tab)."
-                    ))
+                    Text(AppConfig.enableProModules
+                         ? L(
+                            "Dieser Wert zeigt die verfügbare Liquidität inklusive der erwarteten Finanzamt-Erstattung (ca. Dezember 2028 — Schätzwert, je nach Abgabe und Bearbeitungszeit des Finanzamts auch früher in 2028 oder erst in 2029 möglich), zieht aber laufende monatliche Lebenshaltungskosten (aus dem Reichweite-Tab) nicht ab.",
+                            "This figure shows available liquidity including the expected tax refund (~December 2028 — estimate only; depending on filing date and tax office processing times, it may arrive earlier in 2028 or slip into 2029), but does not deduct ongoing monthly living expenses (configured in the Runway tab)."
+                         )
+                         : L(
+                            "Dieser Wert zeigt die rechnerische 2027 Cash-Bilanz inklusive der erwarteten Finanzamt-Erstattung (ca. Dezember 2028 — Schätzwert, je nach Abgabe und Bearbeitungszeit des Finanzamts auch früher in 2028 oder erst in 2029 möglich), zieht aber laufende monatliche Lebenshaltungskosten nicht ab.",
+                            "This figure shows the mathematical 2027 cash balance including the expected tax refund (~December 2028 — estimate only; depending on filing date and tax office processing times, it may arrive earlier in 2028 or slip into 2029), without deducting ongoing monthly living expenses."
+                         ))
                     .font(.subheadline)
                     .fixedSize(horizontal: false, vertical: true)
 
-                    Text(L(
-                        "Für Ihr tatsächliches Cash-in-Hand im Zeitverlauf inklusive Lebenshaltungskosten, ALG 1, GKV und Real-Rendite wechseln Sie bitte in den Tab „Reichweite“ und nutzen Sie den interaktiven Verlaufsgrafen mit dem Ticker (Antippen/Ziehen).",
-                        "To see your actual cash in hand over time including living costs, ALG 1, health insurance, and real return, open the Runway tab and scrub the interactive trajectory chart with the ticker."
-                    ))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    if AppConfig.enableProModules {
+                        Text(L(
+                            "Für Ihr tatsächliches Cash-in-Hand im Zeitverlauf inklusive Lebenshaltungskosten, ALG 1, GKV und Real-Rendite wechseln Sie bitte in den Tab „Reichweite“ und nutzen Sie den interaktiven Verlaufsgrafen mit dem Ticker (Antippen/Ziehen).",
+                            "To see your actual cash in hand over time including living costs, ALG 1, health insurance, and real return, open the Runway tab and scrub the interactive trajectory chart with the ticker."
+                        ))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        Text(L(
+                            "Hinweis (§ 2 StBerG): Rein mathematische Modellrechnung ohne Berücksichtigung individueller monatlicher Fixkosten, Miete oder privater Ausgaben.",
+                            "Note (§ 2 StBerG): Purely mathematical simulation excluding personal monthly living expenses, rent, or fixed costs."
+                        ))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .padding(20)
             }
@@ -7751,6 +7822,7 @@ struct BarLiquidity2028WarningSheet: View {
 }
 
 
+#if PRO_ENABLED
 // MARK: - Cash Balance Trajectory Info Sheet (Runway)
 
 struct CashTrajectoryInfoSheet: View {
@@ -7827,4 +7899,4 @@ struct CashTrajectoryInfoSheet: View {
         }
     }
 }
-
+#endif
