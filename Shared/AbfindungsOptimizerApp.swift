@@ -14,7 +14,7 @@ enum AppConfig {
     #else
     static let enableProModules: Bool = false
     #endif
-    static let appVersion: String = "v27.4.10"
+    static let appVersion: String = "v27.4.11"
 }
 
 // MARK: - App Entry Point (Every Fresh App Launch Disclaimer + Biometric Lock Gate)
@@ -806,6 +806,23 @@ final class TaxEngineHost: ObservableObject {
         }
     }
 
+    func selectSolverMode(_ mode: SolverMode) {
+        triggerLightHaptic()
+        var next = input
+        next.solverMode = mode
+        switch mode {
+        case .manual, .custom:
+            break
+        case .liquidity:
+            next.leverOrder = [.kvPrepay, .ruerup, .bav, .drv, .pvIab]
+        case .optimal:
+            next.leverOrder = [.bav, .kvPrepay, .ruerup, .pvIab, .drv]
+        case .retirement:
+            next.leverOrder = [.bav, .drv, .kvPrepay, .ruerup, .pvIab]
+        }
+        input = next
+    }
+
     func moveLever(_ lever: TaxLeverKind, direction: Int) {
         guard let idx = input.leverOrder.firstIndex(of: lever) else { return }
         let target = idx + direction
@@ -813,6 +830,9 @@ final class TaxEngineHost: ObservableObject {
         triggerLightHaptic()
         var next = input
         next.leverOrder.swapAt(idx, target)
+        if next.solverMode != .manual && next.solverMode != .custom {
+            next.solverMode = .custom
+        }
         input = next
     }
 
@@ -2453,6 +2473,10 @@ struct MainTabContainerView: View {
                 iPhoneTabView
             }
         }
+        .id(loc.language)
+        .onChange(of: loc.language) { _, _ in
+            engine.recalculate()
+        }
         .preferredColorScheme(resolvedColorScheme)
         .sheet(item: $selectedInfoTopic) { topic in
             StatutoryInfoSheetView(topic: topic)
@@ -2876,10 +2900,21 @@ struct SettingsAndPDFSheetView: View {
                     }
                 }
 
-                Section(L("Rechtlicher Hinweis (§ 2 StBerG)", "Legal Notice (§ 2 StBerG)")) {
+                Section {
                     Text(L("Unverbindliche Schätzung & Modellrechnung (2027). Keine Steuer-, Rechts- oder Abfindungsberatung. Keine Haftung.", "Non-binding estimate & simulation (2027). Not tax, legal, or severance advice. No legal liability."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                } header: {
+                    Text(L("Rechtlicher Hinweis (§ 2 StBerG)", "Legal Notice (§ 2 StBerG)"))
+                } footer: {
+                    HStack {
+                        Spacer()
+                        Text("\(AppConfig.appVersion) (\(AppConfig.enableProModules ? "Pro" : "Basic"))")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                    }
+                    .padding(.top, 4)
                 }
             }
             .navigationTitle(L("Einstellungen & Report", "Settings & Report"))
@@ -3066,7 +3101,7 @@ struct AdaptiveAbfindungSliderRow: View {
     }
 }
 
-// MARK: - Tab 1: Inputs (With Exit Expenses > 1,430 € & 50% Church Tax Remission)
+// MARK: - Tab 1: Inputs (3-Card Layout: Basisdaten & Sprinter, Neu-Job & ALG 1, Familie & Steuern)
 
 struct InputsTabView: View {
     @EnvironmentObject var engine: TaxEngineHost
@@ -3078,6 +3113,7 @@ struct InputsTabView: View {
 
     var body: some View {
         Form {
+            // Card 1: Core Data & Sprinter
             Section {
                 AdaptiveAbfindungSliderRow(amount: $engine.input.bruttoAbfindung)
 
@@ -3116,6 +3152,66 @@ struct InputsTabView: View {
                     }
                 }
 
+                Toggle(isOn: $engine.input.turboEnabled) {
+                    HStack(spacing: 5) {
+                        Text(L("Sprinter-Option (Sofort-Austritt)", "Sprinter Option (Immediate Exit)"))
+                            .font(.subheadline.weight(.medium))
+                        Button {
+                            selectedInfoTopic = .alg1Rules
+                        } label: {
+                            Image(systemName: "questionmark.circle")
+                                .font(.subheadline)
+                                .foregroundStyle(.orange)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Sprinter, Waiting Period & Suspension Info")
+                    }
+                }
+                .tint(.orange)
+
+                if engine.input.turboEnabled {
+                    CompactSliderRow(
+                        title: L("Sprinter-Faktor", "Sprinter Multiplier"),
+                        subtitle: "Bonus: \(eur(engine.result.sprinterBonusGross, showPlus: true))",
+                        selectedInfoTopic: $selectedInfoTopic,
+                        value: $engine.input.turboFaktor,
+                        range: 0.5...2.0,
+                        step: 0.1,
+                        valueFormatter: { String(format: "%.1fx", $0) }
+                    )
+
+                    Toggle(isOn: $engine.input.includeAlg1Loss) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(L("ALG-1-Sperrzeit abziehen (12 Wo.)", "Deduct ALG 1 Suspension (12 wks)"))
+                                .font(.subheadline.weight(.medium))
+                            Text(engine.input.includeAlg1Loss
+                                 ? L("Sperrzeit aktiv → \(max(0, engine.input.alg1ClaimMonths - 3)) Mon. ALG 1 nach Puffer", "Suspension active → \(max(0, engine.input.alg1ClaimMonths - 3)) mo. ALG 1 after buffer")
+                                 : L("Ohne Sperrzeit → \(engine.input.alg1ClaimMonths) Mon. ALG 1 nach Ruhenszeit", "No suspension → \(engine.input.alg1ClaimMonths) mo. ALG 1 after waiting period"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    if engine.result.sprinterNetGain < 0 {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .padding(.top, 1)
+                            Text(L("Rechnerisch negativ (\(eur(engine.result.sprinterNetGain))): Aktive Steuer-Hebel senken Ihr Basis-zvE bereits stark — der zusätzliche § 34-Vorteil des Sprinters entfällt weitgehend.",
+                                   "Mathematically negative (\(eur(engine.result.sprinterNetGain))): Active tax levers already reduce your base taxable income — Sprinter's extra § 34 advantage largely disappears."))
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.vertical, 6)
+                        .padding(.horizontal, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.orange.opacity(0.12))
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    }
+                }
+
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(L("AG-Fiktivgehalt (LSt)", "Employer Ref. Salary (LSt)"))
@@ -3148,7 +3244,12 @@ struct InputsTabView: View {
                     .controlSize(.small)
                 }
                 .padding(.vertical, 1)
+            } header: {
+                Text(L("A · Basisdaten & Sprinter", "A · Core Data & Sprinter")).font(.caption.weight(.semibold))
+            }
 
+            // Card 2: New Job & ALG 1 in 2027 (§ 32b)
+            Section {
                 HStack(spacing: 8) {
                     Text(L("Neuer Job in 2027", "New Job in 2027"))
                         .font(.subheadline.weight(.medium))
@@ -3199,18 +3300,6 @@ struct InputsTabView: View {
                     }
                 }
 
-                CompactSliderRow(
-                    title: L("Extra Werbungskosten (> 1.430 €)", "Extra Work Expenses (> 1,430 €)"),
-                    subtitle: engine.result.werbungskostenSaved > 0
-                        ? L("Anwalt, Coaching, Bewerbung · Ersparnis: \(eur(engine.result.werbungskostenSaved, showPlus: true))", "Lawyer, coaching, search · Tax saved: \(eur(engine.result.werbungskostenSaved, showPlus: true))")
-                        : L("Betrag oberhalb der 2027er Pauschale (1.430 €)", "Amount exceeding 2027 flat deduction (1,430 €)"),
-                    topic: .werbungskosten2027,
-                    selectedInfoTopic: $selectedInfoTopic,
-                    value: $engine.input.extraWerbungskosten2027,
-                    range: 0...10_000,
-                    step: 250
-                )
-
                 VStack(alignment: .leading, spacing: 2) {
                     let moUnit = L("Mon.", "mo.")
                     let newJobSummary = engine.input.hasSyncedNewJob2027
@@ -3228,9 +3317,10 @@ struct InputsTabView: View {
                     }
                 }
             } header: {
-                Text(L("A · Basisdaten, Neu-Job & ALG 1 (§ 32b)", "A · Core Data, New Job & ALG 1 (§ 32b)")).font(.caption.weight(.semibold))
+                Text(L("B · Neu-Job & ALG 1 in 2027 (§ 32b)", "B · New Job & ALG 1 in 2027 (§ 32b)")).font(.caption.weight(.semibold))
             }
 
+            // Card 3: Family, Children & Taxes (incl. Extra Work Expenses)
             Section {
                 HStack(spacing: 8) {
                     Text(L("Steuertarif", "Tax Filing"))
@@ -3370,72 +3460,20 @@ struct InputsTabView: View {
                         }
                     }
                 }
+
+                CompactSliderRow(
+                    title: L("Extra Werbungskosten (> 1.430 €)", "Extra Work Expenses (> 1,430 €)"),
+                    subtitle: engine.result.werbungskostenSaved > 0
+                        ? L("Anwalt, Coaching, Bewerbung · Ersparnis: \(eur(engine.result.werbungskostenSaved, showPlus: true))", "Lawyer, coaching, search · Tax saved: \(eur(engine.result.werbungskostenSaved, showPlus: true))")
+                        : L("Betrag oberhalb der 2027er Pauschale (1.430 €)", "Amount exceeding 2027 flat deduction (1,430 €)"),
+                    topic: .werbungskosten2027,
+                    selectedInfoTopic: $selectedInfoTopic,
+                    value: $engine.input.extraWerbungskosten2027,
+                    range: 0...10_000,
+                    step: 250
+                )
             } header: {
-                Text(L("Familie, Kinder & Steuern", "Family, Children & Taxes")).font(.caption.weight(.semibold))
-            }
-
-            Section {
-                Toggle(isOn: $engine.input.turboEnabled) {
-                    HStack(spacing: 5) {
-                        Text(L("Sprinter-Option (Sofort-Austritt)", "Sprinter Option (Immediate Exit)"))
-                            .font(.subheadline.weight(.medium))
-                        Button {
-                            selectedInfoTopic = .alg1Rules
-                        } label: {
-                            Image(systemName: "questionmark.circle")
-                                .font(.subheadline)
-                                .foregroundStyle(.orange)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Sprinter, Waiting Period & Suspension Info")
-                    }
-                }
-                .tint(.orange)
-
-                if engine.input.turboEnabled {
-                    CompactSliderRow(
-                        title: L("Sprinter-Faktor", "Sprinter Multiplier"),
-                        subtitle: "Bonus: \(eur(engine.result.sprinterBonusGross, showPlus: true))",
-                        selectedInfoTopic: $selectedInfoTopic,
-                        value: $engine.input.turboFaktor,
-                        range: 0.5...2.0,
-                        step: 0.1,
-                        valueFormatter: { String(format: "%.1fx", $0) }
-                    )
-
-                    Toggle(isOn: $engine.input.includeAlg1Loss) {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(L("ALG-1-Sperrzeit abziehen (12 Wo.)", "Deduct ALG 1 Suspension (12 wks)"))
-                                .font(.subheadline.weight(.medium))
-                            Text(engine.input.includeAlg1Loss
-                                 ? L("Sperrzeit aktiv → \(max(0, engine.input.alg1ClaimMonths - 3)) Mon. ALG 1 nach Puffer", "Suspension active → \(max(0, engine.input.alg1ClaimMonths - 3)) mo. ALG 1 after buffer")
-                                 : L("Ohne Sperrzeit → \(engine.input.alg1ClaimMonths) Mon. ALG 1 nach Ruhenszeit", "No suspension → \(engine.input.alg1ClaimMonths) mo. ALG 1 after waiting period"))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    if engine.result.sprinterNetGain < 0 {
-                        HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                                .padding(.top, 1)
-                            Text(L("Rechnerisch negativ (\(eur(engine.result.sprinterNetGain))): Aktive Steuer-Hebel senken Ihr Basis-zvE bereits stark — der zusätzliche § 34-Vorteil des Sprinters entfällt weitgehend.",
-                                   "Mathematically negative (\(eur(engine.result.sprinterNetGain))): Active tax levers already reduce your base taxable income — Sprinter's extra § 34 advantage largely disappears."))
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.orange)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(.vertical, 6)
-                        .padding(.horizontal, 10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color.orange.opacity(0.12))
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                    }
-                }
-            } header: {
-                Text(L("Vorzeitiger Austritt", "Early Exit")).font(.caption.weight(.semibold))
+                Text(L("C · Familie, Kinder & Steuern", "C · Family, Children & Taxes")).font(.caption.weight(.semibold))
             }
         }
         .listSectionSpacing(10)
@@ -3490,9 +3528,9 @@ struct TaxOptimizationTabView: View {
                         get: { engine.input.solverMode != .manual },
                         set: { expanded in
                             if !expanded {
-                                engine.input.solverMode = .manual
+                                withAnimation(.snappy) { engine.selectSolverMode(.manual) }
                             } else if engine.input.solverMode == .manual {
-                                engine.input.solverMode = .optimal
+                                withAnimation(.snappy) { engine.selectSolverMode(.optimal) }
                             }
                         }
                     )) {
@@ -3508,8 +3546,7 @@ struct TaxOptimizationTabView: View {
                                 ForEach(SolverMode.allCases) { mode in
                                     let isSelected = engine.input.solverMode == mode
                                     Button {
-                                        triggerLightHaptic()
-                                        engine.input.solverMode = mode
+                                        withAnimation(.snappy) { engine.selectSolverMode(mode) }
                                     } label: {
                                         HStack(spacing: 4) {
                                             Image(systemName: mode.icon)
@@ -7900,3 +7937,4 @@ struct CashTrajectoryInfoSheet: View {
     }
 }
 #endif
+
