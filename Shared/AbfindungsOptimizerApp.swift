@@ -14,7 +14,7 @@ enum AppConfig {
     #else
     static let enableProModules: Bool = false
     #endif
-    static let appVersion: String = "v27.4.11"
+    static let appVersion: String = "v27.4.12"
 }
 
 // MARK: - App Entry Point (Every Fresh App Launch Disclaimer + Biometric Lock Gate)
@@ -308,7 +308,7 @@ enum ChurchTaxOption: Double, CaseIterable, Identifiable, Codable {
     var shortLabel: String {
         switch self {
         case .none: return "0%"
-        case .byBw: return "8% BY"
+        case .byBw: return "8% BY/BW"
         case .other: return "9%"
         }
     }
@@ -531,6 +531,15 @@ struct LeverTaxSavingBar: Identifiable {
     }
 }
 
+struct MarginalSeverancePoint: Identifiable {
+    let id: Int
+    let extraGross: Double
+    let label: String
+    let netGain: Double
+    let extraTax: Double
+    let marginalTaxRatePct: Double
+}
+
 struct SimulationResult {
     // 2027 Gross, ALG-1 (§ 32b) & Net Salary Breakdown
     var oldJobMonths2027: Int = 0
@@ -553,6 +562,7 @@ struct SimulationResult {
     var barBruttoVorSteuer: Double = 0
     var sofortNetto2027: Double = 0
     var upfrontPayrollEst: Double = 0
+    var upfrontPayrollChurch: Double = 0
     var upfrontPayrollSoli: Double = 0
     var upfrontPayrollTax: Double = 0
     var upfrontTaxRatePct: Double = 0
@@ -561,6 +571,7 @@ struct SimulationResult {
     var optimalNettoTotal: Double = 0
     var vorsorgeTotalBrutto: Double = 0
     var finalAbfEst: Double = 0
+    var finalAbfChurch: Double = 0
     var finalAbfSoli: Double = 0
     var totalTaxFinal: Double = 0
     var finalTaxRatePct: Double = 0
@@ -1052,9 +1063,9 @@ final class TaxEngineHost: ObservableObject {
         useSplittingPayroll: Bool,
         churchRate: Double,
         kinderZahl: Double
-    ) -> (total: Double, estAndChurch: Double, soli: Double) {
+    ) -> (total: Double, estOnly: Double, church: Double, soli: Double) {
         let abf = max(0, taxableAbfindung)
-        if abf <= 0 { return (0, 0, 0) }
+        if abf <= 0 { return (0, 0, 0, 0) }
         let rvBase = min(agFiktiv, bbgRvYear)
         let kvBase = min(agFiktiv, bbgKvYear)
         let pvRate = pvEmployeeRate(kinderZahl: kinderZahl)
@@ -1071,7 +1082,7 @@ final class TaxEngineHost: ObservableObject {
 
         let abfSoli = max(0, calcSolz2027(totalEstKfb, isSplitting: useSplittingPayroll) - calcSolz2027(baseEstKfb, isSplitting: useSplittingPayroll))
         let abfChurch = max(0, totalEstKfb - baseEstKfb) * churchRate
-        return (abfEst + abfSoli + abfChurch, abfEst + abfChurch, abfSoli)
+        return (abfEst + abfSoli + abfChurch, abfEst, abfChurch, abfSoli)
     }
 
     private func calcUpfrontPayrollTax(
@@ -1517,7 +1528,8 @@ final class TaxEngineHost: ObservableObject {
             kinderZahl: input.kinderZahl
         )
         let upfrontTax = upfrontComp.total
-        r.upfrontPayrollEst = upfrontComp.estAndChurch
+        r.upfrontPayrollEst = upfrontComp.estOnly
+        r.upfrontPayrollChurch = upfrontComp.church
         r.upfrontPayrollSoli = upfrontComp.soli
         r.upfrontPayrollTax = upfrontTax
         r.upfrontTaxRatePct = barBrutto > 0 ? (upfrontTax / barBrutto) * 100.0 : 0
@@ -1553,8 +1565,10 @@ final class TaxEngineHost: ObservableObject {
 
         let abfTaxFinal = taxFinalObj.totalTax - taxPaidOnBasePayroll
         let abfSoliFinal = taxFinalObj.soli - baseTaxObj.soli
+        let abfChurchFinal = taxFinalObj.church - baseTaxObj.church
+        r.finalAbfChurch = abfChurchFinal
         r.finalAbfSoli = abfSoliFinal
-        r.finalAbfEst = abfTaxFinal - abfSoliFinal
+        r.finalAbfEst = abfTaxFinal - abfSoliFinal - abfChurchFinal
         r.totalTaxFinal = abfTaxFinal
         r.finalTaxRatePct = barBrutto > 0 ? (abfTaxFinal / barBrutto) * 100.0 : 0
         r.kinderBenefitNet = taxFinalObj.kinderNetGain
@@ -1971,7 +1985,7 @@ final class TaxEngineHost: ObservableObject {
 
         var rawItems: [(String, Double)] = [
             (L("+ Netto-Prämie", "+ Net Bonus"), nettoPraemie),
-            (L("+ § 34 Hebel", "+ § 34 Leverage"), fuenftelAdvantage),
+            (L("+ Fünftel (§ 34)", "+ 1/5 Rule (§ 34)"), fuenftelAdvantage),
             (L("− Netto-Gehalt", "− Net Salary"), -lostNetSalary),
             (L("− GKV Ruhenszeit", "− Waiting GKV"), -gkvCost),
             (L("− Rentenpunkte", "− Pension Pts"), -rvLoss)
@@ -2069,6 +2083,63 @@ final class TaxEngineHost: ObservableObject {
             if abfTaxSplit < abfTaxSingle - 1.0 { lo = mid } else { hi = mid }
         }
         return (lo / 500.0).rounded() * 500.0
+    }
+
+    func computeMarginalSeverancePoints() -> [MarginalSeverancePoint] {
+        let tl = compute2027Timeline(for: input, sprinter: input.turboEnabled)
+        let totalGross = tl.oldGross + tl.newGross
+        let emp = employeeSocialAndZve(gross: totalGross, kinderZahl: input.kinderZahl)
+        let partnerZve: Double = (input.isSplitting && input.partnerGehalt2027 > 0)
+            ? employeeSocialAndZve(gross: input.partnerGehalt2027, kinderZahl: input.kinderZahl).zve
+            : 0
+        let rawBaseWithLevers = (emp.zve - max(0, input.extraWerbungskosten2027))
+            + partnerZve
+            - result.ruhensGkvTotal
+            - result.solvedRuerup
+            - (result.solvedPvPurchase * 0.5)
+            - result.kvPrepayDeductibleAmount
+
+        let baseTaxableAbf = max(0, result.effectiveAbfindung - result.solvedBav - result.solvedDrv * 0.5)
+        let currentTotalTax = calcTotalTaxWithKinder(
+            rawBaseZve: rawBaseWithLevers,
+            abfindung: baseTaxableAbf,
+            progressionIncome: result.alg1Ersatzleistung2027,
+            isSplitting: input.isSplitting,
+            churchRate: input.churchRate,
+            churchRemission50: input.churchTaxPartialRemission,
+            kinderZahl: input.kinderZahl
+        ).totalTax
+
+        let tiers: [(Int, Double, String)] = [
+            (10, 10_000, "+10k"),
+            (20, 20_000, "+20k"),
+            (50, 50_000, "+50k"),
+            (75, 75_000, "+75k"),
+            (100, 100_000, "+100k")
+        ]
+
+        return tiers.map { (id, extra, lbl) in
+            let newTax = calcTotalTaxWithKinder(
+                rawBaseZve: rawBaseWithLevers,
+                abfindung: baseTaxableAbf + extra,
+                progressionIncome: result.alg1Ersatzleistung2027,
+                isSplitting: input.isSplitting,
+                churchRate: input.churchRate,
+                churchRemission50: input.churchTaxPartialRemission,
+                kinderZahl: input.kinderZahl
+            ).totalTax
+            let extraTax = max(0, newTax - currentTotalTax)
+            let netGain = max(0, extra - extraTax)
+            let ratePct = (extraTax / extra) * 100.0
+            return MarginalSeverancePoint(
+                id: id,
+                extraGross: extra,
+                label: lbl,
+                netGain: netGain,
+                extraTax: extraTax,
+                marginalTaxRatePct: ratePct
+            )
+        }
     }
 
     private func formatMonthOffset(_ monthsFromJan2027: Int) -> String {
@@ -2758,6 +2829,7 @@ struct SettingsAndPDFSheetView: View {
     @State private var draftOptions: PDFExportOptions
     @State private var showResetConfirm: Bool = false
     @State private var showScenarioSheet: Bool = false
+    @State private var showNegotiationSheet: Bool = false
 
     init(
         selectedTab: Int,
@@ -2836,8 +2908,18 @@ struct SettingsAndPDFSheetView: View {
                                "Pages 1–4 (Inputs, Tax Levers, Results Charts & Full Tables 1–4) are always included:"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        Toggle(L("Seite 5: Reichweite (Zeitstrahl & Kurve)", "Page 5: Runway (Timeline & Cash Curve)"), isOn: $draftOptions.includeReichweite)
-                        Toggle(L("Seite 6: Gehalts-Switch (Break-Even)", "Page 6: Job-Switch (Break-Even Curve)"), isOn: $draftOptions.includeJobSwitch)
+                        Toggle(isOn: $draftOptions.includeReichweite) {
+                            Text(L("Seite 5: Reichweite (Zeitstrahl & Kurve)", "Page 5: Runway (Timeline & Cash Curve)"))
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.88)
+                        }
+                        Toggle(isOn: $draftOptions.includeJobSwitch) {
+                            Text(L("Seite 6: Gehalts-Switch (Break-Even)", "Page 6: Job-Switch (Break-Even Curve)"))
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.88)
+                        }
                     } else {
                         Text(L("Enthält Eingaben, Ergebnis-Charts (inkl. Sprinter-Brücke) & Detail-Tabellen 1–3.",
                                "Includes Inputs, Results Charts (incl. Sprinter Bridge) & Detailed Tables 1–3."))
@@ -2858,8 +2940,22 @@ struct SettingsAndPDFSheetView: View {
                     } label: {
                         HStack {
                             Label(L("Szenarien speichern & vergleichen", "Save & Compare Scenarios"), systemImage: "square.stack.3d.up")
+                                .font(.subheadline.weight(.medium))
                             Spacer()
                             Text("\(engine.savedScenarios.count)")
+                                .font(.caption.bold().monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Button {
+                        showNegotiationSheet = true
+                    } label: {
+                        HStack {
+                            Label(L("Verhandlungs-Check (+10k bis +100k €)", "Negotiation Check (+10k to +100k €)"), systemImage: "chart.bar.xaxis")
+                                .font(.subheadline.weight(.medium))
+                            Spacer()
+                            Text("§ 34")
                                 .font(.caption.bold().monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
@@ -2926,6 +3022,10 @@ struct SettingsAndPDFSheetView: View {
             }
             .sheet(isPresented: $showScenarioSheet) {
                 ScenarioSaveAndCompareSheet()
+                    .environmentObject(engine)
+            }
+            .sheet(isPresented: $showNegotiationSheet) {
+                NegotiationCheckSheet()
                     .environmentObject(engine)
             }
             .confirmationDialog(L("Alle Eingaben zurücksetzen?", "Reset all inputs?"), isPresented: $showResetConfirm, titleVisibility: .visible) {
@@ -4261,8 +4361,6 @@ struct ResultsTabView: View {
                             sofort27: engine.result.sofortNetto2027,
                             faOkt28: max(0, engine.result.finanzamtRefundOct2028),
                             barNetto: engine.result.barNettoAbfindung,
-                            marginalNext10kNet: engine.result.marginalNext10kNet,
-                            marginalNext10kTaxRatePct: engine.result.marginalNext10kTaxRatePct,
                             selectedInfoTopic: $selectedInfoTopic
                         )
                     }
@@ -4279,8 +4377,6 @@ struct ResultsTabView: View {
                         sofort27: engine.result.sofortNetto2027,
                         faOkt28: max(0, engine.result.finanzamtRefundOct2028),
                         barNetto: engine.result.barNettoAbfindung,
-                        marginalNext10kNet: engine.result.marginalNext10kNet,
-                        marginalNext10kTaxRatePct: engine.result.marginalNext10kTaxRatePct,
                         selectedInfoTopic: $selectedInfoTopic
                     )
                 }
@@ -4388,12 +4484,17 @@ struct ResultsTabView: View {
                         }
                         tableRow(L("= Brutto-Auszahlung vor Steuern", "= Gross Payout Before Tax"), eur(engine.result.barBruttoVorSteuer), bold: true)
                         tableRow(
-                            engine.input.churchRate > 0
-                                ? L("− Lohnsteuer + KiSt (AG)", "− Payroll Income + Church Tax")
-                                : L("− Lohnsteuer-Einbehalt (AG)", "− Payroll Income Tax (Employer)"),
+                            L("− Lohnsteuer-Einbehalt (AG)", "− Payroll Income Tax (Employer)"),
                             eur(-engine.result.upfrontPayrollEst),
                             valueColor: .red
                         )
+                        if engine.input.churchRate > 0 || engine.result.upfrontPayrollChurch > 0.5 {
+                            tableRow(
+                                L("− Kirchensteuer (AG · \(Int(round(engine.input.churchRate * 100))) %)", "− Church Tax (Employer · \(Int(round(engine.input.churchRate * 100)))%)"),
+                                eur(-engine.result.upfrontPayrollChurch),
+                                valueColor: .red
+                            )
+                        }
                         if engine.result.upfrontPayrollSoli > 0.5 {
                             tableRow(L("− Solidaritätszuschlag (AG)", "− Solidarity Surcharge (Soli)"), eur(-engine.result.upfrontPayrollSoli), valueColor: .red)
                         }
@@ -4415,13 +4516,18 @@ struct ResultsTabView: View {
                         }
                         if engine.result.totalTaxFinal >= 0 {
                             tableRow(
-                                engine.input.churchRate > 0
-                                    ? L("− Einkommen- + Kirchensteuer (§ 34)", "− Income + Church Tax (§ 34)")
-                                    : L("− Einkommensteuer (§ 34)", "− Income Tax (§ 34)"),
+                                L("− Einkommensteuer (§ 34)", "− Income Tax (§ 34)"),
                                 eur(-engine.result.finalAbfEst),
                                 valueColor: .red
                             )
-                            if engine.result.finalAbfSoli > 0.5 {
+                            if engine.input.churchRate > 0 || abs(engine.result.finalAbfChurch) > 0.5 {
+                                tableRow(
+                                    L("− Kirchensteuer (§ 34 · \(Int(round(engine.input.churchRate * 100))) %)", "− Church Tax (§ 34 · \(Int(round(engine.input.churchRate * 100)))%)"),
+                                    eur(-engine.result.finalAbfChurch),
+                                    valueColor: .red
+                                )
+                            }
+                            if abs(engine.result.finalAbfSoli) > 0.5 {
                                 tableRow(L("− Solidaritätszuschlag (Soli)", "− Solidarity Surcharge (Soli)"), eur(-engine.result.finalAbfSoli), valueColor: .red)
                             }
                             tableRow(L("= Steuer auf Abfindung (§ 34 · \(pct(engine.result.finalTaxRatePct)))", "= Tax on Severance (§ 34 · \(pct(engine.result.finalTaxRatePct)))"), eur(-engine.result.totalTaxFinal), valueColor: .red)
@@ -4443,15 +4549,18 @@ struct ResultsTabView: View {
                         }
                         tableRow(L("= Netto Abfindung (allein)", "= Net Severance (alone)"), eur(engine.result.barNettoAbfindung), valueColor: .blue, bold: true)
                         tableRow(L("Davon FA-Erstattung Abfindung (§ 34)", "Thereof Severance FA Refund (§ 34)"), eur(engine.result.finanzamtRefundOct2028, showPlus: true), valueColor: engine.result.finanzamtRefundOct2028 >= 0 ? .green : .red)
-                        tableRow(
-                            L("Nächste +10.000 € Brutto (§ 34)", "Next +10,000 € Gross (§ 34)"),
-                            "\(eur(engine.result.marginalNext10kNet, showPlus: true)) (\(pct(engine.result.marginalNext10kTaxRatePct)))",
-                            valueColor: engine.result.marginalNext10kTaxRatePct > 50 ? .orange : .secondary
-                        )
 
                         Divider()
 
                         // Block 2: Job & ALG 1 in 2027 (separat)
+                        HStack {
+                            Text(L("GEHALT & ALG 1 IN 2027", "2027 SALARY & ALG 1"))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                        .padding(.top, 1)
+
                         tableRow(L("2027 Gehalt Brutto (Alt + Neu)", "2027 Salary Gross (Old + New)"), eur(engine.result.totalGross2027))
                         if engine.result.salarySocialAndTaxPaid2027 > 0 {
                             tableRow(L("− LSt & Sozialabgaben (Gehalt 2027)", "− Payroll Tax & Social (2027 Salary)"), eur(-engine.result.salarySocialAndTaxPaid2027), valueColor: .red)
@@ -4658,8 +4767,6 @@ struct GrossToNetBarChartCard: View {
     let sofort27: Double
     let faOkt28: Double
     let barNetto: Double
-    let marginalNext10kNet: Double
-    let marginalNext10kTaxRatePct: Double
     @Binding var selectedInfoTopic: StatutoryTopic?
 
     @State private var selectedStage: String?
@@ -4754,26 +4861,6 @@ struct GrossToNetBarChartCard: View {
             .chartXSelection(value: $selectedStage)
             .padding(.top, 8)
             .frame(height: 175)
-
-            // Compact Marginal Net Check (+10,000 € gross severance)
-            let highMarginal = marginalNext10kTaxRatePct > 50.0
-            HStack(spacing: 6) {
-                Image(systemName: "plus.circle.fill")
-                    .font(.caption2)
-                    .foregroundStyle(highMarginal ? .orange : .blue)
-                Text(L("Nächste +10.000 € Brutto → \(eur(marginalNext10kNet, showPlus: true)) Netto (\(pct(marginalNext10kTaxRatePct)) Grenzsteuer)",
-                       "Next +10,000 € Gross → \(eur(marginalNext10kNet, showPlus: true)) Net (\(pct(marginalNext10kTaxRatePct)) marginal tax)"))
-                    .font(.caption2.weight(.medium))
-                    .monospacedDigit()
-                    .foregroundStyle(highMarginal ? .orange : .secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background((highMarginal ? Color.orange : Color.blue).opacity(0.10))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
         }
         .padding(10)
         .frame(maxWidth: .infinity)
@@ -4797,6 +4884,14 @@ struct CollapsibleSprinterWaterfallCard: View {
         return steps.first { $0.label == selectedStepLabel }
     }
 
+    private var waterfallDomain: ClosedRange<Double> {
+        let minVal = steps.map(\.start).min() ?? 0
+        let maxVal = steps.map(\.end).max() ?? 10_000
+        let span = max(10_000, maxVal - minVal)
+        let pad = span * 0.16
+        return (min(0, minVal) - pad)...(max(0, maxVal) + pad)
+    }
+
     private func barColor(for step: WaterfallStep) -> Color {
         if step.isTotal {
             return step.delta >= 0 ? .blue : .red
@@ -4812,7 +4907,7 @@ struct CollapsibleSprinterWaterfallCard: View {
                         isExpanded.toggle()
                     }
                 } label: {
-                    Text(isExpanded ? L("Sprinter Netto-Brücke (Wasserfall)", "Sprinter Net Bridge (Waterfall)") : L("Sprinter Netto-Vorteil", "Sprinter Net Advantage"))
+                    Text(isExpanded ? L("Sprinter Netto-Brücke", "Sprinter Net Bridge") : L("Sprinter Netto-Vorteil", "Sprinter Net Advantage"))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
@@ -4930,6 +5025,7 @@ struct CollapsibleSprinterWaterfallCard: View {
                         }
                     }
                 }
+                .chartXScale(domain: waterfallDomain)
                 .chartXAxis {
                     AxisMarks(values: .automatic(desiredCount: 4))
                 }
@@ -6670,7 +6766,10 @@ private struct PDFResultsTablesPageContent: View {
                     pdfRow(L("− DRV-Direktzahlung (V0210)", "− DRV Direct Payment (V0210)"), eur(-result.solvedDrv), color: .teal)
                 }
                 pdfRow(L("= Brutto-Auszahlung vor Steuern", "= Gross Payout Before Tax"), eur(result.barBruttoVorSteuer), bold: true)
-                pdfRow(L("− Lohn- / Kirchensteuer (AG)", "− Payroll Income / Church Tax"), eur(-result.upfrontPayrollEst), color: .red)
+                pdfRow(L("− Lohnsteuer-Einbehalt (AG)", "− Payroll Income Tax (Employer)"), eur(-result.upfrontPayrollEst), color: .red)
+                if input.churchRate > 0 || result.upfrontPayrollChurch > 0.5 {
+                    pdfRow(L("− Kirchensteuer (AG · \(Int(round(input.churchRate * 100))) %)", "− Church Tax (Employer · \(Int(round(input.churchRate * 100)))%)"), eur(-result.upfrontPayrollChurch), color: .red)
+                }
                 if result.upfrontPayrollSoli > 0.5 {
                     pdfRow(L("− Solidaritätszuschlag (AG)", "− Solidarity Surcharge (Soli)"), eur(-result.upfrontPayrollSoli), color: .red)
                 }
@@ -6685,8 +6784,11 @@ private struct PDFResultsTablesPageContent: View {
                     pdfRow(L("Extra Werbungskosten (> 1.430 €)", "Extra Work Expenses (> 1,430 €)"), eur(-input.extraWerbungskosten2027), color: .green)
                 }
                 if result.totalTaxFinal >= 0 {
-                    pdfRow(L("− Einkommen- / Kirchensteuer (§ 34)", "− Income / Church Tax (§ 34)"), eur(-result.finalAbfEst), color: .red)
-                    if result.finalAbfSoli > 0.5 {
+                    pdfRow(L("− Einkommensteuer (§ 34)", "− Income Tax (§ 34)"), eur(-result.finalAbfEst), color: .red)
+                    if input.churchRate > 0 || abs(result.finalAbfChurch) > 0.5 {
+                        pdfRow(L("− Kirchensteuer (§ 34 · \(Int(round(input.churchRate * 100))) %)", "− Church Tax (§ 34 · \(Int(round(input.churchRate * 100)))%)"), eur(-result.finalAbfChurch), color: .red)
+                    }
+                    if abs(result.finalAbfSoli) > 0.5 {
                         pdfRow(L("− Solidaritätszuschlag (Soli)", "− Solidarity Surcharge (Soli)"), eur(-result.finalAbfSoli), color: .red)
                     }
                     pdfRow(L("= Steuer auf Abfindung (§ 34 · \(pct(result.finalTaxRatePct)))", "= Tax on Severance (§ 34 · \(pct(result.finalTaxRatePct)))"), eur(-result.totalTaxFinal), color: .red)
@@ -6701,8 +6803,10 @@ private struct PDFResultsTablesPageContent: View {
                 }
                 pdfRow(L("= Netto Abfindung (allein)", "= Net Severance (alone)"), eur(result.barNettoAbfindung), color: .blue, bold: true)
                 pdfRow(L("Davon FA-Erstattung Abfindung (§ 34)", "Thereof Severance FA Refund (§ 34)"), eur(result.finanzamtRefundOct2028, showPlus: true), color: result.finanzamtRefundOct2028 >= 0 ? .green : .red)
-                pdfRow(L("Nächste +10.000 € Brutto (§ 34)", "Next +10,000 € Gross (§ 34)"), "\(eur(result.marginalNext10kNet, showPlus: true)) (\(pct(result.marginalNext10kTaxRatePct)))", color: result.marginalNext10kTaxRatePct > 50 ? .orange : .gray)
                 Divider()
+                Text(L("GEHALT & ALG 1 IN 2027", "2027 SALARY & ALG 1"))
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.gray)
                 pdfRow(L("2027 Gehalt Brutto (Alt + Neu)", "2027 Salary Gross (Old + New)"), eur(result.totalGross2027))
                 pdfRow(L("= Netto-Gehalt 2027 (ausgezahlt)", "= Net Salary 2027 (paid out)"), eur(result.netSalary2027), color: .green, bold: true)
                 if result.salaryLohnsteuerRefund2028 > 0.5 {
@@ -7566,6 +7670,196 @@ struct ScenarioSaveAndCompareSheet: View {
             }
         }
         .padding(.vertical, 1)
+    }
+}
+
+// MARK: - Negotiation Check Sheet (+10k to +100k € Severance Bar Chart)
+
+struct NegotiationCheckSheet: View {
+    @EnvironmentObject var engine: TaxEngineHost
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedTierLabel: String?
+
+    private var points: [MarginalSeverancePoint] {
+        engine.computeMarginalSeverancePoints()
+    }
+
+    private var activePoint: MarginalSeverancePoint? {
+        guard let selectedTierLabel else { return nil }
+        return points.first { $0.label == selectedTierLabel }
+    }
+
+    private func tierColor(ratePct: Double) -> Color {
+        if ratePct <= 45.0 { return .green }
+        if ratePct < 52.0 { return .blue }
+        return .orange
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    // Base Context Header
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(L("Aktuelle Ausgangsbasis", "Current Baseline"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text(engine.input.turboEnabled ? "Sprinter" : "Standard")
+                                .font(.caption2.bold())
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 2)
+                                .background((engine.input.turboEnabled ? Color.green : Color.orange).opacity(0.15), in: Capsule())
+                                .foregroundStyle(engine.input.turboEnabled ? .green : .orange)
+                        }
+                        HStack {
+                            Text(L("Effektive Abfindung Brutto", "Effective Severance Gross"))
+                                .font(.subheadline.weight(.medium))
+                            Spacer()
+                            Text(eur(engine.result.effectiveAbfindung))
+                                .font(.subheadline.bold())
+                                .monospacedDigit()
+                        }
+                        HStack {
+                            Text(L("Aktuelle Netto-Auszahlung (2028)", "Current Net Payout (2028)"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text(eur(engine.result.barNettoAbfindung))
+                                .font(.caption.bold())
+                                .monospacedDigit()
+                                .foregroundStyle(.blue)
+                        }
+                    }
+                    .padding(12)
+                    .background(Color(.secondarySystemGroupedBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                    // Bar Chart Card
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(L("Netto-Zuwachs bei Nachverhandlung (€)", "Net Gain From Counter-Offer (€)"))
+                            .font(.subheadline.weight(.semibold))
+
+                        Text(L("Zeigt, wie viel Netto von +10k bis +100k € zusätzlicher Brutto-Abfindung nach § 34 EStG (inkl. Soli & KiSt) bei Ihnen ankommt.",
+                               "Shows how much net cash remains from +10k to +100k € extra gross severance under § 34 EStG (incl. Soli & church tax)."))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+
+                        if let pt = activePoint {
+                            HStack(spacing: 6) {
+                                Circle().fill(tierColor(ratePct: pt.marginalTaxRatePct)).frame(width: 7, height: 7)
+                                Text("Brutto +\(eur(pt.extraGross))")
+                                    .font(.caption2.bold())
+                                Spacer()
+                                Text("Netto \(eur(pt.netGain, showPlus: true))")
+                                    .font(.caption2.bold())
+                                    .foregroundStyle(tierColor(ratePct: pt.marginalTaxRatePct))
+                                Text("(\(L("Grenzsteuer", "Marginal")) \(pct(pt.marginalTaxRatePct)))")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .monospacedDigit()
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.secondary.opacity(0.12))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                        }
+
+                        Chart(points) { pt in
+                            BarMark(
+                                x: .value("Tier", pt.label),
+                                y: .value("Netto", pt.netGain)
+                            )
+                            .foregroundStyle(tierColor(ratePct: pt.marginalTaxRatePct))
+                            .opacity(selectedTierLabel == nil || selectedTierLabel == pt.label ? 1.0 : 0.40)
+                            .cornerRadius(5)
+                            .annotation(position: .top, spacing: 3) {
+                                Text(compactK(pt.netGain, showPlus: true))
+                                    .font(.system(size: 10, weight: .bold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(tierColor(ratePct: pt.marginalTaxRatePct))
+                                    .fixedSize()
+                            }
+                        }
+                        .chartXSelection(value: $selectedTierLabel)
+                        .padding(.top, 10)
+                        .frame(height: 195)
+
+                        HStack(spacing: 12) {
+                            HStack(spacing: 4) { Circle().fill(Color.green).frame(width: 7, height: 7); Text("≤ 45 %") }
+                            HStack(spacing: 4) { Circle().fill(Color.blue).frame(width: 7, height: 7); Text("45–52 %") }
+                            HStack(spacing: 4) { Circle().fill(Color.orange).frame(width: 7, height: 7); Text("> 52 % (1/5-Zone)") }
+                            Spacer()
+                        }
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    }
+                    .padding(12)
+                    .background(Color(.secondarySystemGroupedBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                    // Detailed Table Card
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(L("BRUTTO-PLUS", "EXTRA GROSS"))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Text(L("NETTO-PLUS", "NET GAIN"))
+                                .frame(width: 92, alignment: .trailing)
+                            Text(L("STEUER", "TAX"))
+                                .frame(width: 82, alignment: .trailing)
+                            Text("Ø %")
+                                .frame(width: 52, alignment: .trailing)
+                        }
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+
+                        Divider()
+
+                        ForEach(points) { pt in
+                            let c = tierColor(ratePct: pt.marginalTaxRatePct)
+                            HStack {
+                                Text("+\(eur(pt.extraGross))")
+                                    .font(.footnote.weight(.semibold))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Text(eur(pt.netGain, showPlus: true))
+                                    .font(.footnote.bold())
+                                    .foregroundStyle(c)
+                                    .frame(width: 92, alignment: .trailing)
+                                Text(eur(-pt.extraTax))
+                                    .font(.footnote)
+                                    .foregroundStyle(.red)
+                                    .frame(width: 82, alignment: .trailing)
+                                Text(pct(pt.marginalTaxRatePct))
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(c)
+                                    .frame(width: 52, alignment: .trailing)
+                            }
+                            .monospacedDigit()
+                            .padding(.vertical, 2)
+                        }
+                    }
+                    .padding(12)
+                    .background(Color(.secondarySystemGroupedBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+
+                    Text(L("Hinweis (§ 34 EStG): Solange die Fünftelregelung greift, wirkt jeder zusätzliche Euro im Tarif fünffach — die Grenzsteuer auf eine Aufstockung kann daher zeitweise über dem Spitzensteuersatz liegen, bevor sie darüber wieder auf ~42 % / 45 % sinkt.",
+                           "Note (§ 34 EStG): While the one-fifth rule is active, each extra euro carries 5× the marginal tariff jump — so marginal tax on a top-up can temporarily exceed 45% before dropping back toward ~42% / 45% above the progression zone."))
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 4)
+                }
+                .padding(12)
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle(L("Verhandlungs-Check", "Negotiation Check"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(L("Fertig", "Done")) { dismiss() }
+                }
+            }
+        }
     }
 }
 
